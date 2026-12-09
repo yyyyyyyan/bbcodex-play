@@ -45,6 +45,7 @@ const ui = {
   clear: $("clear"),
   issues: $("issues"),
   issuesNote: $("issues-note"),
+  issuesCount: $("issues-count"),
   markdown: $("markdown"),
   copyMarkdown: $("copy-markdown"),
   error: $("error"),
@@ -437,6 +438,7 @@ function showResult(result) {
 
 function showIssues(result) {
   ui.issues.replaceChildren();
+  ui.issuesCount.textContent = "";
   if (result.validate_error) {
     ui.issuesNote.textContent = `validate failed: ${result.validate_error.type}: ${result.validate_error.message}`;
     return;
@@ -449,19 +451,24 @@ function showIssues(result) {
   ui.issuesNote.textContent = result.positions_in === "decoded"
     ? "Lines and columns count in the BBCode as typed, after the stored form is decoded."
     : "Select an issue to find it in the BBCode.";
+  ui.issuesCount.textContent = String(issues.length);
   for (const issue of issues) {
     const item = document.createElement("li");
-    const where = `Line ${issue.line}, column ${issue.column}`;
-    const what = `[${issue.tag}]: ${issue.message}`;
+    const where = document.createElement("span");
+    where.className = "issue-where";
+    where.textContent = `Line ${issue.line}, column ${issue.column}.`;
+    const what = document.createElement("span");
+    what.className = "issue-what";
+    what.textContent = `[${issue.tag}]: ${issue.message}`;
     if (result.positions_in === "input") {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "issue";
-      button.textContent = `${where}. ${what}`;
+      button.append(where, " ", what);
       button.addEventListener("click", () => selectPosition(issue.line, issue.column));
       item.append(button);
     } else {
-      item.textContent = `${where}. ${what}`;
+      item.append(where, " ", what);
     }
     ui.issues.append(item);
   }

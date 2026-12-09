@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/marked@18.4.1/lib/marked.umd.js https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/marked@18.4.1/lib/marked.umd.js https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js; style-src 'self'; font-src 'self'; img-src 'self' https: data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="Convert BBCode to Markdown in your browser with bbcodex.">
@@ -15,8 +15,7 @@
 </head>
 <body>
   <header class="top">
-    <h1>bbcodex playground</h1>
-    <p class="runs" id="runs">Loading bbcodex</p>
+    <h1><span class="br" aria-hidden="true">[</span>bbcodex<span class="br" aria-hidden="true">]</span> <span class="sub">playground</span></h1>
     <nav aria-label="Links">
       <a href="https://bbcodex.md/">Documentation</a>
       <a href="https://github.com/yyyyyyyan/bbcodex">bbcodex on GitHub</a>
@@ -24,74 +23,83 @@
     </nav>
   </header>
 
-  <section class="loading" id="loading" aria-live="polite">
-    <progress id="load-progress" max="4" value="0"></progress>
-    <span id="load-label">Starting</span>
-    <span id="load-time"></span>
-  </section>
-
-  <form class="controls" id="controls" aria-label="Options">
-    <label>Profile
-      <select id="profile" disabled></select>
-    </label>
-    <label>Preset
-      <select id="preset" disabled></select>
-    </label>
-    <label>Unknown tags
-      <select id="unknown-tags" disabled></select>
-    </label>
-    <label class="check" id="stored-label">
-      <input type="checkbox" id="stored" disabled>
-      Stored form
-    </label>
-    <label class="check">
-      <input type="checkbox" id="html-entities" disabled>
-      Decode HTML entities
-    </label>
-    <label class="check">
-      <input type="checkbox" id="escape" checked disabled>
-      Escape Markdown
-    </label>
-    <button type="button" id="copy-link" disabled>Copy link</button>
-    <span class="status" id="link-status" aria-live="polite"></span>
-  </form>
-  <p class="hint" id="option-hint" aria-live="polite"></p>
-
-  <main class="panes">
-    <section class="pane input-pane" aria-labelledby="input-heading">
-      <div class="pane-head">
-        <h2 id="input-heading"><label for="input">BBCode</label></h2>
-        <button type="button" id="clear">Clear</button>
-      </div>
-      <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
-      <div class="issues" aria-labelledby="issues-heading">
-        <h3 id="issues-heading">Issues</h3>
-        <p class="note" id="issues-note"></p>
-        <ol id="issues"></ol>
-      </div>
+  <div class="statusbar">
+    <section class="loading" id="loading" aria-live="polite">
+      <span id="load-label">Starting</span>
+      <progress id="load-progress" max="4" value="0"></progress>
+      <span id="load-time"></span>
     </section>
+    <p class="runs" id="runs">Loading bbcodex</p>
+  </div>
 
-    <section class="pane" aria-labelledby="markdown-heading">
-      <div class="pane-head">
-        <h2 id="markdown-heading"><label for="markdown">Markdown</label></h2>
-        <button type="button" id="copy-markdown">Copy</button>
-      </div>
-      <textarea id="markdown" readonly spellcheck="false"></textarea>
-      <pre class="error" id="error" hidden></pre>
-    </section>
+  <div class="bench">
+    <div class="side">
+      <form class="controls" id="controls" aria-label="Options">
+        <p class="side-title" aria-hidden="true">Options</p>
+        <label>Profile
+          <select id="profile" disabled></select>
+        </label>
+        <label>Preset
+          <select id="preset" disabled></select>
+        </label>
+        <label>Unknown tags
+          <select id="unknown-tags" disabled></select>
+        </label>
+        <label class="check" id="stored-label">
+          <input type="checkbox" id="stored" disabled>
+          Stored form
+        </label>
+        <label class="check">
+          <input type="checkbox" id="html-entities" disabled>
+          Decode HTML entities
+        </label>
+        <label class="check">
+          <input type="checkbox" id="escape" checked disabled>
+          Escape Markdown
+        </label>
+        <button type="button" id="copy-link" disabled>Copy link</button>
+        <span class="status" id="link-status" aria-live="polite"></span>
+      </form>
+      <p class="hint" id="option-hint" aria-live="polite"></p>
+    </div>
 
-    <section class="pane" aria-labelledby="rendered-heading">
-      <div class="pane-head">
-        <h2 id="rendered-heading">Rendered</h2>
-        <label class="check"><input type="checkbox" id="images"> Load images</label>
-      </div>
-      <div class="rendered" id="rendered"></div>
-      <p class="note">The rendering follows GitHub-flavored Markdown, so syntax that only one flavor reads, such as a Reddit spoiler, shows as text.</p>
-    </section>
-  </main>
+    <main class="panes">
+      <section class="pane input-pane" aria-labelledby="input-heading">
+        <div class="pane-head">
+          <h2 id="input-heading"><label for="input">BBCode</label></h2>
+          <button type="button" id="clear">Clear</button>
+        </div>
+        <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste a post in BBCode."></textarea>
+        <div class="issues" aria-labelledby="issues-heading">
+          <h3 id="issues-heading">Issues <span class="count" id="issues-count"></span></h3>
+          <p class="note" id="issues-note"></p>
+          <ol id="issues"></ol>
+        </div>
+      </section>
 
-  <footer>
-    <p>bbcodex runs in your browser, in <a href="https://pyodide.org/">Pyodide</a>. The page sends nothing you type anywhere: the link holds your input after the <code>#</code>, which browsers keep out of requests. Images in the rendered Markdown load only when you ask.</p>
-  </footer>
+      <section class="pane markdown-pane" aria-labelledby="markdown-heading">
+        <div class="pane-head">
+          <h2 id="markdown-heading"><label for="markdown">Markdown</label></h2>
+          <button type="button" id="copy-markdown">Copy</button>
+        </div>
+        <textarea id="markdown" readonly spellcheck="false" placeholder="The Markdown shows here."></textarea>
+        <pre class="error" id="error" hidden></pre>
+      </section>
+
+      <section class="pane rendered-pane" aria-labelledby="rendered-heading">
+        <div class="pane-head">
+          <h2 id="rendered-heading">Rendered</h2>
+          <label class="check"><input type="checkbox" id="images"> Load images</label>
+        </div>
+        <div class="rendered" id="rendered"></div>
+        <p class="note">The rendering follows GitHub-flavored Markdown, so syntax that only one flavor reads, such as a Reddit spoiler, shows as text.</p>
+      </section>
+    </main>
+
+    <footer class="about">
+      <p>bbcodex runs in your browser, in <a href="https://pyodide.org/">Pyodide</a>. The page sends nothing you type anywhere: the link holds your input after the <code>#</code>, which browsers keep out of requests. Images in the rendered Markdown load only when you ask.</p>
+    </footer>
+  </div>
+
 </body>
 </html>
