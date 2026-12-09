@@ -3,7 +3,13 @@
 const DEBOUNCE_MS = 250;
 const TIMEOUT_MS = 10000;
 const COMPRESS_FROM = 300;
-const LINK_SAFE_URI = /^(?:https?:|mailto:|#)/i;
+const LINK_TEXT_LIMIT = 1000000;
+const LINK_HASH_LIMIT = 2 * LINK_TEXT_LIMIT;
+const NAME_SHOWN = 40;
+const SAFE_URL = /^(?:https?:|mailto:|#)/i;
+const IMAGE_URL = /^https?:/i;
+const MEDIA_TAGS = ["video", "audio", "picture", "source", "track", "object", "embed", "iframe", "frame", "image"];
+const URL_ATTRIBUTES = ["src", "srcset", "poster", "background", "data", "ping", "action", "formaction", "lowsrc", "dynsrc", "longdesc", "xlink:href"];
 
 const SAMPLE = `[b]bbcodex[/b] converts BBCode to [i]Markdown[/i].
 
@@ -82,9 +88,29 @@ async function compress(text) {
   return toBase64Url(await pipeBytes(bytes, new CompressionStream("deflate-raw")));
 }
 
+class TooLargeError extends Error {}
+
 async function decompress(text) {
-  const bytes = await pipeBytes(fromBase64Url(text), new DecompressionStream("deflate-raw"));
-  return new TextDecoder().decode(bytes);
+  const stream = new Blob([fromBase64Url(text)]).stream()
+    .pipeThrough(new DecompressionStream("deflate-raw"));
+  const reader = stream.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > LINK_TEXT_LIMIT) {
+      await reader.cancel();
+      throw new TooLargeError();
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
+}
+
+function utf8Length(text) {
+  return new TextEncoder().encode(text).length;
 }
 
 function currentChoices() {
@@ -108,20 +134,26 @@ async function buildHash() {
   params.set("entities", choices.html_entities ? "1" : "0");
   params.set("escape", choices.escape ? "1" : "0");
   const text = ui.input.value;
+  if (utf8Length(text) > LINK_TEXT_LIMIT) {
+    return { hash: "#" + params.toString(), complete: false };
+  }
   const plain = new URLSearchParams({ text }).toString();
   if (plain.length > COMPRESS_FROM && "CompressionStream" in window) {
     const packed = await compress(text);
     if (packed.length < plain.length) {
       params.set("z", packed);
-      return "#" + params.toString();
+      return { hash: "#" + params.toString(), complete: true };
     }
   }
   params.set("text", text);
-  return "#" + params.toString();
+  return { hash: "#" + params.toString(), complete: true };
 }
 
 async function readHash() {
   if (location.hash.length < 2) return null;
+  if (location.hash.length > LINK_HASH_LIMIT) {
+    return { ...emptyState(), tooLarge: true };
+  }
   const params = new URLSearchParams(location.hash.slice(1));
   const state = {
     profile: params.get("profile"),
@@ -132,16 +164,28 @@ async function readHash() {
     escape: flag(params.get("escape")),
     text: params.get("text"),
     damaged: false,
+    tooLarge: false,
   };
   if (params.has("z")) {
     try {
       state.text = await decompress(params.get("z"));
     } catch (error) {
       state.text = "";
-      state.damaged = true;
+      state.tooLarge = error instanceof TooLargeError;
+      state.damaged = !state.tooLarge;
     }
+  } else if (state.text !== null && utf8Length(state.text) > LINK_TEXT_LIMIT) {
+    state.text = "";
+    state.tooLarge = true;
   }
   return state;
+}
+
+function emptyState() {
+  return {
+    profile: null, preset: null, unknown_tags: null, stored: null,
+    html_entities: null, escape: null, text: "", damaged: false, tooLarge: false,
+  };
 }
 
 function flag(value) {
@@ -152,10 +196,11 @@ function flag(value) {
 
 async function updateHash() {
   if (!info) return;
-  const hash = await buildHash();
+  const { hash, complete } = await buildHash();
   if (hash !== location.hash) {
     history.replaceState(null, "", hash);
   }
+  return complete;
 }
 
 function fillSelect(select, options) {
@@ -214,16 +259,21 @@ function showHint(text) {
   ui.hint.textContent = text;
 }
 
+function shortName(name) {
+  const chars = [...name];
+  return chars.length > NAME_SHOWN ? `'${chars.slice(0, NAME_SHOWN).join("")}…'` : `'${name}'`;
+}
+
 function applyState(state) {
   const missing = [];
   if (!setOption(ui.profile, state.profile)) {
     ui.profile.selectedIndex = 0;
-    missing.push(`profile '${state.profile}'`);
+    missing.push(`profile ${shortName(state.profile)}`);
   }
   applyProfileDefaults();
-  if (!setOption(ui.preset, state.preset)) missing.push(`preset '${state.preset}'`);
+  if (!setOption(ui.preset, state.preset)) missing.push(`preset ${shortName(state.preset)}`);
   if (!setOption(ui.unknownTags, state.unknown_tags)) {
-    missing.push(`unknown tags option '${state.unknown_tags}'`);
+    missing.push(`unknown tags option ${shortName(state.unknown_tags)}`);
   }
   if (state.stored !== null && !ui.stored.disabled) ui.stored.checked = state.stored;
   syncStored();
@@ -234,6 +284,9 @@ function applyState(state) {
   if (state.text !== null) ui.input.value = state.text;
   const problems = [];
   if (state.damaged) problems.push("The link's BBCode is damaged, so the page could not read it.");
+  if (state.tooLarge) {
+    problems.push(`The link's BBCode is over ${LINK_TEXT_LIMIT.toLocaleString("en-US")} bytes, so the page did not read it.`);
+  }
   if (missing.length > 0) {
     problems.push(`bbcodex ${info.version} has no ${missing.join(" or ")}, so the page uses the default.`);
   }
@@ -423,6 +476,22 @@ function selectPosition(line, column) {
   ui.input.setSelectionRange(offset, offset + 1);
 }
 
+function keepSafeUrls(node) {
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+  const tag = node.localName;
+  for (const attribute of [...node.attributes]) {
+    const name = attribute.name.toLowerCase();
+    const keep = (name === "href" && tag === "a" && SAFE_URL.test(attribute.value.trim()))
+      || (name === "src" && tag === "img" && IMAGE_URL.test(attribute.value.trim()))
+      || (name !== "href" && name !== "src" && !URL_ATTRIBUTES.includes(name));
+    if (!keep) node.removeAttribute(attribute.name);
+  }
+  if (tag === "a" && node.hasAttribute("href")) {
+    node.target = "_blank";
+    node.rel = "noopener noreferrer nofollow ugc";
+  }
+}
+
 function render() {
   if (!window.marked || !window.DOMPurify) {
     ui.rendered.textContent = "The Markdown renderer did not load.";
@@ -431,14 +500,12 @@ function render() {
   const html = window.marked.parse(lastMarkdown, { gfm: true, async: false });
   const fragment = window.DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
-    FORBID_TAGS: ["style", "form", "button", "textarea", "select", "option"],
-    FORBID_ATTR: ["style", "class", "id", "srcset"],
-    ALLOWED_URI_REGEXP: LINK_SAFE_URI,
+    FORBID_TAGS: ["style", "form", "button", "textarea", "select", "option", ...MEDIA_TAGS],
+    FORBID_ATTR: ["style", "class", "id", ...URL_ATTRIBUTES.filter((a) => a !== "src")],
     RETURN_DOM_FRAGMENT: true,
   });
-  for (const link of fragment.querySelectorAll("a[href]")) {
-    link.target = "_blank";
-    link.rel = "noopener noreferrer nofollow ugc";
+  for (const input of fragment.querySelectorAll("input:not([type=checkbox])")) {
+    input.remove();
   }
   if (!ui.images.checked) {
     for (const image of fragment.querySelectorAll("img")) {
@@ -458,6 +525,7 @@ function render() {
   ui.rendered.replaceChildren(fragment);
 }
 
+if (window.DOMPurify) window.DOMPurify.addHook("afterSanitizeAttributes", keepSafeUrls);
 ui.input.addEventListener("input", scheduleConvert);
 ui.profile.addEventListener("change", () => {
   applyProfileDefaults();
@@ -496,8 +564,10 @@ function flash(button, text) {
 }
 
 ui.copyLink.addEventListener("click", async () => {
-  await updateHash();
-  ui.linkStatus.textContent = `The link is ${location.href.length.toLocaleString("en-US")} characters long.`;
+  const complete = await updateHash();
+  ui.linkStatus.textContent = complete
+    ? `The link is ${location.href.length.toLocaleString("en-US")} characters long.`
+    : `The BBCode is over ${LINK_TEXT_LIMIT.toLocaleString("en-US")} bytes, so the link holds only the options.`;
   copy(location.href, ui.copyLink, "Copied");
 });
 ui.copyMarkdown.addEventListener("click", () => copy(lastMarkdown, ui.copyMarkdown, "Copied"));

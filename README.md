@@ -29,17 +29,30 @@ It leaves out the options that need files or Python code: `profile_dirs` reads p
 
 The page keeps the BBCode and the options in the link, after the `#`, and updates the link as you type. Copy link copies it. A long input is compressed. Opening the link restores the input and the options, so a link in a bug report shows the same conversion.
 
+A link carries at most 1,000,000 bytes of BBCode. The page doesn't read the BBCode of a longer link and says so, and Copy link leaves the BBCode out of the link when it is longer.
+
 ## Safety
 
 The rendered pane shows HTML built from the input, so the page treats it as untrusted.
 
 - [marked](https://marked.js.org/) renders the Markdown, and [DOMPurify](https://github.com/cure53/DOMPurify) sanitizes the HTML before the page shows it.
-- Links keep only `http`, `https` and `mailto` addresses, and open in a new tab without a referrer.
-- Images load only when you select Load images, so opening a link doesn't contact the hosts that a post names.
+- Links keep only `http`, `https`, `mailto` and `#` addresses, and open in a new tab without a referrer.
+- Images load only when you select Load images, so opening a link doesn't contact the hosts that a post names. The page removes video, audio, embedded frames and every other attribute that loads an address, such as `poster` and `background`.
 - The BBCode and Markdown panes are text areas, which never read their content as HTML.
-- A Content Security Policy lets the page load scripts only from itself and jsDelivr.
 
-The page loads marked, DOMPurify and Pyodide's entry module at pinned versions with Subresource Integrity. Pyodide loads its other files from the same pinned directory on jsDelivr, and micropip checks the bbcodex wheel against the hash that PyPI publishes.
+A Content Security Policy in `index.html` covers the page itself, where the rendered HTML is shown. It lets the page run scripts only from its own files and the two pinned files of marked and DOMPurify, and loads no styles, fonts or frames from other sites. It doesn't cover the web worker that runs bbcodex: GitHub Pages sends no Content Security Policy header, and a policy in a `<meta>` element applies only to its own page. The worker runs only the page's own code and Pyodide, and it never handles HTML.
+
+## Pinned files
+
+The page checks some files that it downloads against a hash, and finds the others only by the version in their address.
+
+| File | How the page pins it |
+|---|---|
+| marked and DOMPurify | Version in the address, and a SHA-384 hash that the browser checks (Subresource Integrity) |
+| Pyodide's `pyodide.mjs` | Version in the address, and a SHA-384 hash that the page checks before it runs the file |
+| bbcodex wheel | Address on PyPI, and a SHA-256 hash that the page checks before it installs the wheel |
+| Pyodide's `pyodide-lock.json`, `pyodide.asm.mjs`, `pyodide.asm.wasm` and `python_stdlib.zip` | Version in the address only |
+| micropip | The hash in `pyodide-lock.json`, which is pinned by its address only |
 
 ## Run it locally
 
@@ -53,18 +66,24 @@ Then open `http://localhost:8000/`.
 
 ## Update bbcodex or Pyodide
 
-`site/worker.js` sets the version of each one at its top:
+`site/worker.js` pins both at its top:
 
-- `BBCODEX_VERSION` is the bbcodex version that micropip installs from PyPI.
+- `BBCODEX_WHEEL` holds the bbcodex version, the address of its wheel on PyPI and the wheel's SHA-256 hash. Change all three together.
 - `PYODIDE_VERSION` is the Pyodide version, and `PYODIDE_MJS_INTEGRITY` is the hash of its `pyodide.mjs`. Change both together.
 
-Get the hash of a Pyodide version with this command:
+PyPI lists the address and hash of each file of a release. This command prints them for bbcodex 0.2.0:
+
+```bash
+curl -s https://pypi.org/pypi/bbcodex/0.2.0/json | python3 -c 'import json, sys; [print(f["url"], f["digests"]["sha256"]) for f in json.load(sys.stdin)["urls"] if f["packagetype"] == "bdist_wheel"]'
+```
+
+This command prints the hash of `pyodide.mjs` for Pyodide 314.0.8:
 
 ```bash
 curl -s https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs | openssl dgst -sha384 -binary | openssl base64 -A
 ```
 
-`site/index.html` pins marked and DOMPurify, each with its own `integrity` hash. Dependabot updates the GitHub Actions every month.
+`site/index.html` pins marked and DOMPurify, each with its own `integrity` hash, and names the same two addresses in its Content Security Policy. Dependabot updates the GitHub Actions every month.
 
 ## Deployment
 
