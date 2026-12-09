@@ -64,6 +64,8 @@ python3 -m http.server --directory site 8000
 
 Then open `http://localhost:8000/`.
 
+`make test` checks the syntax of the page's two scripts. It needs Node.js.
+
 ## Update bbcodex or Pyodide
 
 `site/worker.js` pins both at its top:
