@@ -207,8 +207,12 @@ async function updateHash() {
 function fillSelect(select, defaultName, names) {
   const fallback = document.createElement("option");
   fallback.value = "";
-  fallback.textContent = `Default (${defaultName})`;
-  fallback.dataset.name = defaultName;
+  if (defaultName === null) {
+    fallback.textContent = "Default";
+  } else {
+    fallback.textContent = `Default (${defaultName})`;
+    fallback.dataset.name = defaultName;
+  }
   select.replaceChildren(
     fallback,
     ...names
@@ -234,8 +238,8 @@ function setOption(select, value) {
 
 function applyProfileDefaults() {
   const profile = profileInfo(ui.profile.value);
-  fillSelect(ui.preset, profile.preset || "gfm", info.presets);
-  fillSelect(ui.unknownTags, profile.unknown_tags || "passthrough", [
+  fillSelect(ui.preset, profile.preset, info.presets);
+  fillSelect(ui.unknownTags, profile.unknown_tags, [
     "passthrough",
     "strip",
     "error",

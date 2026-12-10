@@ -35,6 +35,8 @@ def _profile_info(name):
     except Exception:
         return info
     preset = resolved.default_preset
+    if preset is None:
+        preset = "gfm"
     info.update(
         stored=resolved.stored_form,
         html_entities=bool(resolved.html_entities),
