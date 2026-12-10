@@ -1,3 +1,4 @@
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 IBM Plex Sans: Copyright 2019 IBM Corp. All rights reserved.
 IBM Plex Mono: Copyright 2017 IBM Corp. All rights reserved.
 The files in this folder are the Latin and Latin Extended subsets that Fontsource publishes (@fontsource/ibm-plex-sans 5.3.1, @fontsource/ibm-plex-mono 5.3.2).
