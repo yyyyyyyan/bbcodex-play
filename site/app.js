@@ -61,6 +61,7 @@ let debounceTimer = null;
 let lastMarkdown = "";
 let restoringHash = false;
 let stalledRequest = null;
+const chosen = { preset: "", unknownTags: "" };
 
 function profileInfo(name) {
   return info.profiles.find((p) => p.name === name) || info.profiles[0];
@@ -284,6 +285,8 @@ function applyState(state) {
   if (!setOption(ui.unknownTags, state.unknown_tags)) {
     missing.push(`unknown tags option ${shortName(state.unknown_tags)}`);
   }
+  chosen.preset = ui.preset.value;
+  chosen.unknownTags = ui.unknownTags.value;
   if (state.stored !== null && !ui.stored.disabled) ui.stored.checked = state.stored;
   syncStored();
   if (state.html_entities !== null && !ui.htmlEntities.disabled) {
@@ -544,7 +547,15 @@ if (window.DOMPurify) window.DOMPurify.addHook("afterSanitizeAttributes", keepSa
 ui.input.addEventListener("input", scheduleConvert);
 ui.profile.addEventListener("change", () => {
   applyProfileDefaults();
+  setOption(ui.preset, chosen.preset);
+  setOption(ui.unknownTags, chosen.unknownTags);
   scheduleConvert();
+});
+ui.preset.addEventListener("change", () => {
+  chosen.preset = ui.preset.value;
+});
+ui.unknownTags.addEventListener("change", () => {
+  chosen.unknownTags = ui.unknownTags.value;
 });
 for (const control of [ui.preset, ui.unknownTags, ui.htmlEntities, ui.escape]) {
   control.addEventListener("change", scheduleConvert);
