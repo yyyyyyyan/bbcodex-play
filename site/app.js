@@ -118,8 +118,8 @@ function utf8Length(text) {
 function currentChoices() {
   return {
     profile: ui.profile.value,
-    preset: ui.preset.value,
-    unknown_tags: ui.unknownTags.value,
+    preset: chosen.preset,
+    unknown_tags: chosen.unknownTags,
     stored: ui.stored.checked,
     html_entities: ui.htmlEntities.checked,
     escape: ui.escape.checked,
@@ -281,12 +281,18 @@ function applyState(state) {
     missing.push(`profile ${shortName(state.profile)}`);
   }
   applyProfileDefaults();
-  if (!setOption(ui.preset, state.preset)) missing.push(`preset ${shortName(state.preset)}`);
-  if (!setOption(ui.unknownTags, state.unknown_tags)) {
+  if (setOption(ui.preset, state.preset)) {
+    chosen.preset = state.preset ?? "";
+  } else {
+    chosen.preset = "";
+    missing.push(`preset ${shortName(state.preset)}`);
+  }
+  if (setOption(ui.unknownTags, state.unknown_tags)) {
+    chosen.unknownTags = state.unknown_tags ?? "";
+  } else {
+    chosen.unknownTags = "";
     missing.push(`unknown tags option ${shortName(state.unknown_tags)}`);
   }
-  chosen.preset = ui.preset.value;
-  chosen.unknownTags = ui.unknownTags.value;
   if (state.stored !== null && !ui.stored.disabled) ui.stored.checked = state.stored;
   syncStored();
   if (state.html_entities !== null && !ui.htmlEntities.disabled) {
