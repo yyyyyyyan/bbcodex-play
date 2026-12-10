@@ -61,6 +61,7 @@ let debounceTimer = null;
 let lastMarkdown = "";
 let restoringHash = false;
 let stalledRequest = null;
+const chosen = { preset: "", unknownTags: "" };
 
 function profileInfo(name) {
   return info.profiles.find((p) => p.name === name) || info.profiles[0];
@@ -117,8 +118,8 @@ function utf8Length(text) {
 function currentChoices() {
   return {
     profile: ui.profile.value,
-    preset: ui.preset.value,
-    unknown_tags: ui.unknownTags.value,
+    preset: chosen.preset,
+    unknown_tags: chosen.unknownTags,
     stored: ui.stored.checked,
     html_entities: ui.htmlEntities.checked,
     escape: ui.escape.checked,
@@ -280,8 +281,16 @@ function applyState(state) {
     missing.push(`profile ${shortName(state.profile)}`);
   }
   applyProfileDefaults();
-  if (!setOption(ui.preset, state.preset)) missing.push(`preset ${shortName(state.preset)}`);
-  if (!setOption(ui.unknownTags, state.unknown_tags)) {
+  if (setOption(ui.preset, state.preset)) {
+    chosen.preset = state.preset ?? "";
+  } else {
+    chosen.preset = "";
+    missing.push(`preset ${shortName(state.preset)}`);
+  }
+  if (setOption(ui.unknownTags, state.unknown_tags)) {
+    chosen.unknownTags = state.unknown_tags ?? "";
+  } else {
+    chosen.unknownTags = "";
     missing.push(`unknown tags option ${shortName(state.unknown_tags)}`);
   }
   if (state.stored !== null && !ui.stored.disabled) ui.stored.checked = state.stored;
@@ -544,7 +553,15 @@ if (window.DOMPurify) window.DOMPurify.addHook("afterSanitizeAttributes", keepSa
 ui.input.addEventListener("input", scheduleConvert);
 ui.profile.addEventListener("change", () => {
   applyProfileDefaults();
+  setOption(ui.preset, chosen.preset);
+  setOption(ui.unknownTags, chosen.unknownTags);
   scheduleConvert();
+});
+ui.preset.addEventListener("change", () => {
+  chosen.preset = ui.preset.value;
+});
+ui.unknownTags.addEventListener("change", () => {
+  chosen.unknownTags = ui.unknownTags.value;
 });
 for (const control of [ui.preset, ui.unknownTags, ui.htmlEntities, ui.escape]) {
   control.addEventListener("change", scheduleConvert);
