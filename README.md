@@ -94,3 +94,5 @@ The Pages workflow publishes the `site` folder to GitHub Pages on every push to 
 ## License
 
 The bbcodex playground is free software under the GNU General Public License, version 3 or later. `COPYING` holds the license.
+
+The page sets its text in IBM Plex Sans and IBM Plex Mono, which it serves from `site/fonts` rather than from a font service. The fonts are under the SIL Open Font License 1.1, and `site/fonts/OFL.txt` holds it.
