@@ -204,37 +204,45 @@ async function updateHash() {
   return complete;
 }
 
-function fillSelect(select, options) {
+function fillSelect(select, defaultName, names) {
+  const fallback = document.createElement("option");
+  fallback.value = "";
+  if (defaultName === null) {
+    fallback.textContent = "Default";
+  } else {
+    fallback.textContent = `Default (${defaultName})`;
+    fallback.dataset.name = defaultName;
+  }
   select.replaceChildren(
-    ...options.map(([value, label]) => {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = label;
-      return option;
-    }),
+    fallback,
+    ...names
+      .filter((name) => name !== defaultName)
+      .map((name) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        return option;
+      }),
   );
 }
 
 function setOption(select, value) {
   if (value === null) return true;
-  if (![...select.options].some((o) => o.value === value)) return false;
-  select.value = value;
+  const match = [...select.options].find(
+    (o) => o.value === value || o.dataset.name === value,
+  );
+  if (!match) return false;
+  select.value = match.value;
   return true;
 }
 
 function applyProfileDefaults() {
   const profile = profileInfo(ui.profile.value);
-  const presetDefault = profile.preset || "gfm";
-  fillSelect(ui.preset, [
-    ["", `Default (${presetDefault})`],
-    ...info.presets.map((name) => [name, name]),
-  ]);
-  const unknownDefault = profile.unknown_tags || "passthrough";
-  fillSelect(ui.unknownTags, [
-    ["", `Default (${unknownDefault})`],
-    ["passthrough", "passthrough"],
-    ["strip", "strip"],
-    ["error", "error"],
+  fillSelect(ui.preset, profile.preset, info.presets);
+  fillSelect(ui.unknownTags, profile.unknown_tags, [
+    "passthrough",
+    "strip",
+    "error",
   ]);
   ui.stored.checked = false;
   ui.stored.disabled = profile.stored === null;
@@ -396,7 +404,7 @@ async function onReady(readyInfo) {
   link.textContent = `bbcodex ${info.version}`;
   ui.runs.replaceChildren("Runs ", link, ` in Pyodide ${info.pyodide}`);
   if (firstLoad) {
-    fillSelect(ui.profile, info.profiles.map((p) => [p.name, p.name]));
+    ui.profile.replaceChildren(...info.profiles.map((p) => new Option(p.name, p.name)));
     applyProfileDefaults();
     const state = await readHash();
     if (state) {
