@@ -27,9 +27,9 @@ It leaves out the options that need files or Python code: `profile_dirs` reads p
 
 ## Share a conversion
 
-The page keeps the BBCode and the options in the link, after the `#`, and updates the link as you type. Copy link copies it. A long input is compressed. Opening the link restores the input and the options, so a link in a bug report shows the same conversion.
+Choose **Copy link** to copy a share URL. The URL stores a snapshot of the full BBCode and options in its fragment, after the `#`. It can compress long inputs, and opening a share link restores its input and options. Edits stay in the current tab until you share them, and opening an older link still restores the version it carried.
 
-A link carries at most 1,000,000 bytes of BBCode. The page doesn't read the BBCode of a longer link and says so, and Copy link leaves the BBCode out of the link when it is longer.
+The playground accepts up to 1,000,000 bytes of BBCode and a two-million-character fragment. When a share link would exceed either limit, the playground asks you to shorten the draft. For a public bug report, use a minimal example with any private details removed.
 
 ## Safety
 

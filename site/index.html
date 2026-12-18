@@ -48,7 +48,8 @@
           <input type="checkbox" id="escape" checked disabled>
           Escape Markdown
         </label>
-        <button type="button" id="copy-link" disabled>Copy link</button>
+        <button type="button" id="copy-link" aria-describedby="link-help" disabled>Copy link</button>
+        <span class="status" id="link-help">The copied link includes the full BBCode and selected options.</span>
         <span class="status" id="link-status" aria-live="polite"></span>
       </form>
       <p class="hint" id="option-hint" aria-live="polite"></p>
@@ -88,7 +89,7 @@
     </main>
 
     <footer class="about">
-      <p>bbcodex runs in your browser, in <a href="https://pyodide.org/">Pyodide</a>. The page sends nothing you type anywhere: the link holds your input after the <code>#</code>, which browsers keep out of requests. Images in the rendered Markdown load only when you ask.</p>
+      <p>bbcodex runs in your browser, in <a href="https://pyodide.org/">Pyodide</a>. The conversion runs on your device. <strong>Copy link</strong> shares a snapshot of the input and options after the <code>#</code>. To verify a shared example as a visitor, open the copied link in a separate browser profile and check that the input and options match. Images in the rendered Markdown load only when you ask.</p>
     </footer>
   </div>
 
