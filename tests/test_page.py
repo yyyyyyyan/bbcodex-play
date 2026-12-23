@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser
+from playwright.sync_api import BrowserContext
 from playwright.sync_api import Page
 from playwright.sync_api import expect
 from playwright.sync_api import sync_playwright
@@ -35,24 +35,24 @@ def url() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
-def browser() -> Iterator[Browser]:
-    """Launch Chromium once."""
+def context() -> Iterator[BrowserContext]:
+    """Launch Chromium once, with one cache, so that Pyodide downloads once."""
     with sync_playwright() as playwright:
         chromium = playwright.chromium.launch()
-        yield chromium
+        yield chromium.new_context(permissions=["clipboard-read", "clipboard-write"])
         chromium.close()
 
 
 @pytest.fixture
-def page(browser: Browser, url: str) -> Iterator[Page]:
+def page(context: BrowserContext, url: str) -> Iterator[Page]:
     """Open the playground, and fail on a script error or a blocked request."""
     problems: list[str] = []
-    with browser.new_context(permissions=["clipboard-read", "clipboard-write"]) as context:
-        opened = context.new_page()
-        opened.on("pageerror", lambda error: problems.append(str(error)))
-        opened.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
-        _open(opened, url)
-        yield opened
+    opened = context.new_page()
+    opened.on("pageerror", lambda error: problems.append(str(error)))
+    opened.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
+    _open(opened, url)
+    yield opened
+    opened.close()
     assert problems == []
 
 
@@ -160,7 +160,7 @@ def test_error_shows_the_message_of_the_library(
     expect(page.locator("#error")).to_be_hidden()
 
 
-def test_link_restores_the_custom_toml(page: Page, browser: Browser, url: str) -> None:
+def test_link_restores_the_custom_toml(page: Page, context: BrowserContext, url: str) -> None:
     page.fill("#input", "[strike]old[/strike] [spoiler]x[/spoiler]")
     _write(page, "profile", "html_entities = true\n" + PROFILE)
     _write(page, "preset", PRESET)
@@ -171,28 +171,28 @@ def test_link_restores_the_custom_toml(page: Page, browser: Browser, url: str) -
     assert "profile_z=" in link
     assert "preset_z=" in link
 
-    with browser.new_context() as context:
-        visitor = context.new_page()
-        _open(visitor, link)
-        expect(visitor.locator("#markdown")).to_have_value("~~old~~ ||x||")
-        expect(visitor.locator("#profile")).to_have_value("custom")
-        expect(visitor.locator("#preset")).to_have_value("custom")
-        expect(visitor.locator("#html-entities")).not_to_be_checked()
-        expect(visitor.locator("#custom-preset")).to_have_value(PRESET)
-        assert visitor.url == url
+    visitor = context.new_page()
+    _open(visitor, link)
+    expect(visitor.locator("#markdown")).to_have_value("~~old~~ ||x||")
+    expect(visitor.locator("#profile")).to_have_value("custom")
+    expect(visitor.locator("#preset")).to_have_value("custom")
+    expect(visitor.locator("#html-entities")).not_to_be_checked()
+    expect(visitor.locator("#custom-preset")).to_have_value(PRESET)
+    assert visitor.url == url
+    visitor.close()
 
 
-def test_short_link_holds_the_toml_as_text(page: Page, browser: Browser) -> None:
+def test_short_link_holds_the_toml_as_text(page: Page, context: BrowserContext) -> None:
     page.fill("#input", "[x]y[/x]")
     _write(page, "profile", '[tags.x]\nrole = "bold"')
     expect(page.locator("#markdown")).to_have_value("**y**")
     link = _copied_link(page)
     assert "profile_toml=" in link
 
-    with browser.new_context() as context:
-        visitor = context.new_page()
-        _open(visitor, link)
-        expect(visitor.locator("#markdown")).to_have_value("**y**")
+    visitor = context.new_page()
+    _open(visitor, link)
+    expect(visitor.locator("#markdown")).to_have_value("**y**")
+    visitor.close()
 
 
 def test_opening_a_link_in_an_open_page_replaces_the_toml(page: Page, url: str) -> None:
@@ -243,6 +243,8 @@ def test_one_pane_is_open_at_a_time_and_nothing_overflows(page: Page) -> None:
             expect(page.locator(f"#custom-{kind}")).to_be_focused()
             expect(page.locator(f"#custom-{other}-pane")).to_be_hidden()
             assert page.evaluate("document.documentElement.scrollWidth") <= width
+        _copied_link(page)
+        expect(page.locator("#link-status")).to_be_in_viewport(ratio=1)
         page.click("#custom-preset-close")
         expect(page.locator("#custom-preset-toggle")).to_be_focused()
         expect(page.locator("#custom-preset-pane")).to_be_hidden()
