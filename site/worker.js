@@ -14,6 +14,7 @@ const PYODIDE_MJS_INTEGRITY =
 
 const GLUE = `
 import json
+import tomllib
 import traceback
 from pathlib import Path
 
@@ -63,6 +64,24 @@ def _write_custom(request):
     profiles._load_builtin_preset.cache_clear()
 
 
+def _explained(exc, request, kinds):
+    """Return a clearer error for a 'tags' or 'roles' that holds no tables."""
+    for kind in kinds:
+        section, noun = {"profile": ("tags", "tag"), "preset": ("roles", "role")}[kind]
+        try:
+            tables = tomllib.loads(request[f"{kind}_toml"] or "").get(section, {})
+        except tomllib.TOMLDecodeError:
+            continue
+        if not isinstance(tables, dict) or not all(
+            isinstance(table, dict) for table in tables.values()
+        ):
+            return TypeError(
+                f"{CUSTOM} {kind}: '{section}' must hold one table per {noun}, "
+                f"such as [{section}.spoiler]"
+            )
+    return exc
+
+
 def load(request_json):
     request = json.loads(request_json)
     _write_custom(request)
@@ -71,12 +90,12 @@ def load(request_json):
         try:
             result["profile"] = _profile_info(CUSTOM, [CUSTOM_PROFILES])
         except Exception as exc:
-            result["profile_error"] = _failure(exc)
+            result["profile_error"] = _failure(_explained(exc, request, ["profile"]))
     if request["preset_toml"] is not None:
         try:
             profiles.resolve_preset(CUSTOM)
         except Exception as exc:
-            result["preset_error"] = _failure(exc)
+            result["preset_error"] = _failure(_explained(exc, request, ["preset"]))
     return json.dumps(result)
 
 
@@ -117,7 +136,7 @@ def run(request_json):
         _write_custom(request)
         converter = BBCode(request["profile"], **kwargs)
     except Exception as exc:
-        result["error"] = _failure(exc)
+        result["error"] = _failure(_explained(exc, request, CUSTOM_FILES))
         return json.dumps(result)
     try:
         result["markdown"] = converter.convert(text)

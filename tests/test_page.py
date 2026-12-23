@@ -142,6 +142,9 @@ def test_editing_the_profile_keeps_the_options_that_the_reader_set(page: Page) -
         ("profile", "layers = [", "ValueError: custom profile: "),
         ("profile", 'layers = ["nope"]', "ProfileNotFoundError: "),
         ("profile", '[tags.x]\nrole = "bold"\ntemplate = "y"', "ValueError: Tag 'x' sets role"),
+        ("profile", "tags = []", "TypeError: custom profile: 'tags' must hold one table"),
+        ("profile", "[tags]\nx = 1", "TypeError: custom profile: 'tags' must hold one table"),
+        ("preset", "roles = 1", "TypeError: custom preset: 'roles' must hold one table"),
         ("preset", "layers = [", "ValueError: custom preset: "),
         ("preset", '[roles.x]\nraw = true', "ValueError: Role 'x' sets"),
     ],
@@ -154,6 +157,7 @@ def test_error_shows_the_message_of_the_library(
     expect(box).to_contain_text(message)
     expect(box).not_to_contain_text("Traceback")
     expect(page.locator("#error")).to_contain_text(message)
+    expect(page.locator("#issues-note")).to_be_empty()
 
     page.fill(f"#custom-{kind}", PROFILE if kind == "profile" else PRESET)
     expect(box).to_be_hidden()
@@ -234,6 +238,25 @@ def test_copy_link_waits_until_the_toml_is_read(page: Page) -> None:
     expect(page.locator("#link-status")).to_contain_text("still reading the custom TOML")
     expect(page.locator("#preset option:checked")).to_have_text("Default (custom)")
     assert "preset_toml=" in _copied_link(page) or "preset_z=" in _copied_link(page)
+
+
+def test_link_without_a_preset_leaves_out_the_one_in_the_page(page: Page, url: str) -> None:
+    draft = 'layers = ["reddit"]'
+    _write(page, "preset", draft)
+    page.goto(
+        f"{url}#profile=custom&text=[spoiler]x[/spoiler]"
+        "&profile_toml=layers=['common']%0Amarkdown_preset='custom'"
+    )
+    error = page.locator("#error")
+    expect(error).to_contain_text("The link holds no custom preset")
+    expect(page.locator("#custom-preset")).to_have_value(draft)
+    link = _copied_link(page)
+    assert "preset_toml=" not in link
+    assert "preset_z=" not in link
+
+    page.fill("#custom-preset", draft + "\n")
+    expect(error).to_be_hidden()
+    expect(page.locator("#markdown")).to_have_value(">!x!<")
 
 
 def test_link_leaves_out_toml_that_the_options_do_not_use(page: Page) -> None:

@@ -82,6 +82,7 @@ let copyingLink = false;
 let stalledRequest = null;
 let customProfile = NO_DEFAULTS;
 let restoring = null;
+let presetSetAside = false;
 const chosen = { preset: "", unknownTags: "" };
 
 function profileInfo(name) {
@@ -142,11 +143,16 @@ function customToml(kind) {
   return toml.trim() === "" ? null : toml;
 }
 
-function usedToml(kind) {
+function usesCustom(kind) {
   const name = kind === "profile"
     ? ui.profile.value
     : chosen.preset || profileInfo(ui.profile.value).preset;
-  return name === CUSTOM ? customToml(kind) : null;
+  return name === CUSTOM;
+}
+
+function usedToml(kind) {
+  if (!usesCustom(kind) || (kind === "preset" && presetSetAside)) return null;
+  return customToml(kind);
 }
 
 function customUnread() {
@@ -369,6 +375,7 @@ function applyTexts(state) {
     const toml = state[`${kind}_toml`];
     if (toml !== null) custom[kind].input.value = toml;
   }
+  presetSetAside = state.preset_toml === null && customToml("preset") !== null;
 }
 
 function applyState(state) {
@@ -499,6 +506,9 @@ function onResult(id, result) {
     convert();
     return;
   }
+  if (result.error && presetSetAside && usesCustom("preset")) {
+    result.error.message += "\n\nThe link holds no custom preset, and the page left yours out. Edit yours to use it.";
+  }
   showResult(result);
   if (queued) {
     queued = false;
@@ -590,7 +600,11 @@ function showIssues(result) {
     ui.issuesNote.textContent = `validate failed: ${result.validate_error.type}: ${result.validate_error.message}`;
     return;
   }
-  const issues = result.issues || [];
+  if (!result.issues) {
+    ui.issuesNote.textContent = "";
+    return;
+  }
+  const { issues } = result;
   if (issues.length === 0) {
     ui.issuesNote.textContent = "validate reports no issues.";
     return;
@@ -687,6 +701,7 @@ ui.profile.addEventListener("change", () => {
 });
 ui.preset.addEventListener("change", () => {
   chosen.preset = ui.preset.value;
+  if (chosen.preset === CUSTOM) presetSetAside = false;
 });
 ui.unknownTags.addEventListener("change", () => {
   chosen.unknownTags = ui.unknownTags.value;
@@ -713,6 +728,7 @@ function openCustom(kind) {
 }
 
 function onTomlInput(kind) {
+  if (kind === "preset") presetSetAside = false;
   if (info) listCustom(kind, true);
   scheduleConvert();
 }
