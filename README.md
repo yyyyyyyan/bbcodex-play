@@ -16,20 +16,35 @@ The page offers the `BBCode` options that matter for one pasted post.
 
 | Option | `BBCode` parameter |
 |---|---|
-| Profile | `profile`, from the names in `bbcodex.Profile` |
-| Preset | `preset`, from the names in `bbcodex.Preset`, or the profile's default |
+| Profile | `profile`, from the names in `bbcodex.Profile`, or `custom` |
+| Preset | `preset`, from the names in `bbcodex.Preset`, the profile's default, or `custom` |
 | Unknown tags | `unknown_tags`, or the profile's default |
 | Stored form | `stored`, for a profile that has a stored form |
 | Decode HTML entities | `html_entities`, which starts at the profile's default |
 | Escape Markdown | `escape` |
 
-It leaves out the options that need files or Python code: `profile_dirs` reads profiles from directories, and `extra_tags` takes `TagDef` objects. It also leaves out `max_output_ratio`, because the default limit allows any post that a person writes.
+It leaves out `extra_tags`, which takes `TagDef` objects, so it needs Python code. It also leaves out `max_output_ratio`, because the default limit allows any post that a person writes.
+
+## Custom profiles and presets
+
+Under Custom, the Profile and Preset buttons each open a pane for the TOML of a profile file or a preset file. Write the file as the [profiles guide](https://bbcodex.md/guide/profiles/) and the [presets guide](https://bbcodex.md/guide/presets/) describe, or paste one. To build on a built-in profile or preset, name it in `layers`:
+
+```toml
+layers = ["common"]
+
+[tags.strike]
+role = "strikethrough"
+```
+
+Once a pane holds TOML, the Profile or Preset list shows it as `custom` and selects it. bbcodex reads the TOML with its own loader, so the pane shows the error that bbcodex raises for a file. Clear the pane to take `custom` off the list.
+
+The library and the command-line tool load a profile file from a directory of yours, but they load preset files only from the package. To use a custom preset outside the playground, build it as a [`PresetDef` in Python](https://bbcodex.md/guide/presets/#presets-in-python).
 
 ## Share a conversion
 
-Choose **Copy link** to copy a share URL. The URL stores a snapshot of the full BBCode and options in its fragment, after the `#`. It can compress long inputs, and opening a share link restores its input and options. Edits stay in the current tab until you share them, and opening an older link still restores the version it carried.
+Choose **Copy link** to copy a share URL. The URL stores a snapshot of the full BBCode, the options and the custom TOML that they use in its fragment, after the `#`. It can compress long inputs, and opening a share link restores its input, options and custom TOML. Edits stay in the current tab until you share them, and opening an older link still restores the version it carried.
 
-The playground accepts up to 1,000,000 bytes of BBCode and a two-million-character fragment. When a share link would exceed either limit, the playground asks you to shorten the draft. For a public bug report, use a minimal example with any private details removed.
+The playground accepts up to 1,000,000 bytes of BBCode and custom TOML together, and a two-million-character fragment. When a share link would exceed either limit, the playground asks you to shorten the draft. For a public bug report, use a minimal example with any private details removed.
 
 ## Safety
 
@@ -65,6 +80,8 @@ python3 -m http.server --directory site 8000
 Then open `http://localhost:8000/`.
 
 `make test` checks the syntax of the page's two scripts. It needs Node.js.
+
+`make test-browser` opens the page in Chromium and tests the custom TOML panes with the real bbcodex. It needs [uv](https://docs.astral.sh/uv/) and a network connection, because the page downloads Pyodide and bbcodex. Install the browser once with `uvx playwright@1.66.1 install chromium`.
 
 ## Update bbcodex or Pyodide
 
