@@ -83,6 +83,8 @@ Then open `http://localhost:8000/`.
 
 `make test-browser` opens the page in Chromium and tests the custom TOML panes with the real bbcodex. It needs [uv](https://docs.astral.sh/uv/) and a network connection, because the page downloads Pyodide and bbcodex. Install the browser once with `uvx playwright@1.66.1 install chromium`.
 
+The Tests workflow runs both on every pull request.
+
 ## Update bbcodex or Pyodide
 
 `site/worker.js` pins both at its top:
