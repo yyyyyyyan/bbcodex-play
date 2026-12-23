@@ -757,7 +757,7 @@ function flash(button, text) {
 
 ui.copyLink.addEventListener("click", async () => {
   if (copyingLink) return;
-  if (customUnread()) {
+  if (restoring || (ui.profile.value === CUSTOM && customUnread())) {
     ui.linkStatus.textContent = "bbcodex is still reading the custom TOML. Try again in a moment.";
     return;
   }
