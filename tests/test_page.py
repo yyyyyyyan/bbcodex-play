@@ -202,6 +202,40 @@ def test_opening_a_link_in_an_open_page_replaces_the_toml(page: Page, url: str) 
     expect(page.locator("#custom-profile")).to_have_value("[tags.x]\nrole='bold'")
 
 
+def test_clearing_and_restoring_the_toml_at_once_keeps_its_defaults(page: Page) -> None:
+    _write(page, "profile", "html_entities = true\n" + PROFILE)
+    expect(page.locator("#html-entities")).to_be_checked()
+    page.locator("#custom-profile").evaluate(
+        """(input) => {
+            const toml = input.value;
+            for (const value of ["", toml]) {
+                input.value = value;
+                input.dispatchEvent(new Event("input"));
+            }
+        }"""
+    )
+    page.fill("#input", "[strike]&copy;[/strike]")
+    expect(page.locator("#markdown")).to_have_value("~~©~~")
+    expect(page.locator("#profile")).to_have_value("custom")
+    expect(page.locator("#html-entities")).to_be_checked()
+
+
+def test_copy_link_waits_until_the_toml_is_read(page: Page) -> None:
+    _write(page, "preset", PRESET)
+    page.select_option("#preset", "")
+    page.locator("#custom-profile").evaluate(
+        """(input, toml) => {
+            input.value = toml;
+            input.dispatchEvent(new Event("input"));
+            document.getElementById("copy-link").click();
+        }""",
+        'markdown_preset = "custom"\n' + PROFILE,
+    )
+    expect(page.locator("#link-status")).to_contain_text("still reading the custom TOML")
+    expect(page.locator("#preset option:checked")).to_have_text("Default (custom)")
+    assert "preset_toml=" in _copied_link(page) or "preset_z=" in _copied_link(page)
+
+
 def test_link_leaves_out_toml_that_the_options_do_not_use(page: Page) -> None:
     _write(page, "profile", PROFILE)
     page.select_option("#profile", "phpbb")

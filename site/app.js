@@ -330,7 +330,6 @@ function listCustom(kind, select) {
   custom[kind].listed = listed;
   if (kind === "profile") {
     const previous = ui.profile.value;
-    if (!listed) customProfile = NO_DEFAULTS;
     fillProfiles(listed && select ? CUSTOM : previous);
     if (ui.profile.value !== previous) applyProfileDefaults();
   } else {
@@ -513,7 +512,7 @@ function onLoaded(request, result) {
     custom[kind].read = request[`${kind}_toml`];
     writeError(custom[kind].error, crash || result[`${kind}_error`]);
   }
-  if (result.profile && custom.profile.listed) {
+  if (result.profile) {
     const previous = customProfile;
     customProfile = result.profile;
     if (ui.profile.value === CUSTOM) applyProfileDefaults(previous);
@@ -758,6 +757,10 @@ function flash(button, text) {
 
 ui.copyLink.addEventListener("click", async () => {
   if (copyingLink) return;
+  if (customUnread()) {
+    ui.linkStatus.textContent = "bbcodex is still reading the custom TOML. Try again in a moment.";
+    return;
+  }
   copyingLink = true;
   ui.copyLink.disabled = true;
   ui.linkStatus.textContent = "";
