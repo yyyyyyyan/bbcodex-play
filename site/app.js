@@ -35,6 +35,7 @@ const SAMPLE = `[b]bbcodex[/b] converts BBCode to [i]Markdown[/i].
 const $ = (id) => document.getElementById(id);
 const ui = {
   runs: $("runs"),
+  profileNotes: $("custom-profile-changes"),
   loading: $("loading"),
   loadProgress: $("load-progress"),
   loadLabel: $("load-label"),
@@ -173,6 +174,7 @@ function currentChoices() {
 async function buildHash() {
   const choices = currentChoices();
   const params = new URLSearchParams();
+  params.set("bbcodex", info.version);
   params.set("profile", choices.profile);
   if (choices.preset) params.set("preset", choices.preset);
   if (choices.unknown_tags) params.set("unknown", choices.unknown_tags);
@@ -212,6 +214,7 @@ async function readHash() {
   const params = new URLSearchParams(location.hash.slice(1));
   const state = {
     ...emptyState(),
+    version: params.get("bbcodex") ?? "unknown",
     profile: params.get("profile"),
     preset: params.get("preset"),
     unknown_tags: params.get("unknown"),
@@ -254,7 +257,7 @@ function emptyState() {
   return {
     profile: null, preset: null, unknown_tags: null, stored: null,
     html_entities: null, escape: null, text: "", profile_toml: null,
-    preset_toml: null, problems: [],
+    preset_toml: null, problems: [], version: null,
   };
 }
 
@@ -409,6 +412,10 @@ function applyState(state) {
   if (missing.length > 0) {
     problems.push(`bbcodex ${info.version} has no ${missing.join(" or ")}, so the page uses the default.`);
   }
+  if (state.version !== null && state.version !== info.version) {
+    problems.push(`This page now runs bbcodex ${info.version}, and the link was made with another version. ${info.changes}`);
+    if (usesCustom("profile")) problems.push(ui.profileNotes.textContent);
+  }
   if (problems.length > 0) showHint(problems.join(" "));
 }
 
@@ -522,6 +529,8 @@ function onLoaded(request, result) {
     custom[kind].read = request[`${kind}_toml`];
     writeError(custom[kind].error, crash || result[`${kind}_error`]);
   }
+  ui.profileNotes.textContent = (result.profile_notes ?? []).join(" ");
+  ui.profileNotes.hidden = ui.profileNotes.textContent === "";
   if (result.profile) {
     const previous = customProfile;
     customProfile = result.profile;

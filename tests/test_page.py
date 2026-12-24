@@ -2,6 +2,7 @@
 
 import functools
 import http.server
+import re
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,6 +17,16 @@ SITE = Path(__file__).parent.parent / "site"
 LOAD_MS = 90_000
 PROFILE = 'layers = ["common"]\n\n[tags.strike]\nrole = "strikethrough"\n'
 PRESET = 'layers = ["gfm"]\n\n[roles.spoiler]\ntemplate = "||{content}||"\n'
+OLD_LINK = (
+    "profile=xenforo&preset=reddit&unknown=strip&stored=0&entities=0&escape=1&text=%5"
+    "Bheading%3D2%5DTitle%5B%2Fheading%5D+then+%5Bspoiler%5Dx%5B%2Fspoiler%5D+%5Bfoo%5Dy%5B%2Ffoo%5D"
+)
+OLD_CUSTOM_LINK = (
+    "profile=custom&preset=custom&unknown=strip&stored=0&entities=1&escape=1&z=i85ITUzJycxLtTWM"
+    "9c9LjdaH8WO5ootLijKzU2Pzc1Ki9aFshejigvzMnNSi2IpofRiTqyS1okRhlBg0BAA&profile_z=JclRCoAgEEXR"
+    "_1mFzAKCFuBKRETyodKQMCpUq4_w854r8YF2Y43jHF-IgD3hPmQmhBHzWgUxSb0QdvZE7vetD60nPGkTGGt49SjaZi"
+    "5MHw&preset_z=y0msTC0qVrBViFZKT8tViuXiii7Kz0kt1isuyM_MSS2K5SpJzS3ISSxJVbBVUKqpqU7OzytJzSupralR4gIA"
+)
 SLOW = '[tags.slow]\npattern = \'\\[slow\\](?:a|aa)+$\'\nreplace = "x"\n'
 
 
@@ -75,6 +86,77 @@ def _copied_link(page: Page) -> str:
     page.click("#copy-link")
     expect(page.locator("#link-status")).to_contain_text("characters long")
     return page.evaluate("navigator.clipboard.readText()")
+
+
+def test_each_preset_converts(page: Page) -> None:
+    expect(page.locator("#runs")).to_contain_text("bbcodex 0.3.0")
+    assert _options(page, "#preset") == ["", "commonmark", "github", "reddit", "obsidian"]
+    page.select_option("#profile", "xenforo")
+    page.fill("#input", "[heading=2]T[/heading][b]x[/b] [spoiler]y[/spoiler]")
+    details = "<details><summary>Spoiler</summary>y</details>"
+    for preset, spoiler in {
+        "": details,
+        "commonmark": details,
+        "github": details,
+        "reddit": ">!y!<",
+        "obsidian": details,
+    }.items():
+        page.select_option("#preset", preset)
+        expect(page.locator("#markdown")).to_have_value(f"## T\n\n**x** {spoiler}")
+
+
+def test_link_from_bbcodex_0_2_0_opens_and_says_what_changed(page: Page, url: str) -> None:
+    page.goto(f"{url}#{OLD_LINK}")
+    expect(page.locator("#markdown")).to_have_value("## Title\n\nthen >!x!< y")
+    expect(page.locator("#profile")).to_have_value("xenforo")
+    expect(page.locator("#preset")).to_have_value("reddit")
+    expect(page.locator("#unknown-tags")).to_have_value("strip")
+    hint = page.locator("#option-hint")
+    expect(hint).to_contain_text("This page now runs bbcodex 0.3.0")
+    expect(hint).to_contain_text("Headings")
+
+
+def test_custom_link_from_bbcodex_0_2_0_names_the_merged_tag(page: Page, url: str) -> None:
+    page.goto(f"{url}#{OLD_CUSTOM_LINK}")
+    expect(page.locator("#profile")).to_have_value("custom")
+    expect(page.locator("#preset")).to_have_value("custom")
+    expect(page.locator("#html-entities")).to_be_checked()
+    expect(page.locator("#markdown")).to_have_value(re.compile(r"^# One\n\n~~old~~ \|\|x\|\|"))
+    expect(page.locator("#option-hint")).to_contain_text("merged 'headline_1' of 'gazelle'")
+
+
+def test_link_from_this_version_shows_no_notice(page: Page, context: BrowserContext) -> None:
+    page.fill("#input", "[b]x[/b]")
+    link = _copied_link(page)
+    assert "bbcodex=0.3.0" in link
+
+    visitor = context.new_page()
+    _open(visitor, link)
+    expect(visitor.locator("#markdown")).to_have_value("**x**")
+    expect(visitor.locator("#option-hint")).to_be_empty()
+    visitor.close()
+
+
+def test_profile_pane_names_the_tags_that_0_3_0_merged(page: Page) -> None:
+    notes = page.locator("#custom-profile-changes")
+    for toml, note in {
+        'layers = ["gazelle"]\nexclude_tags = ["img_attr"]': "merged 'img_attr' of 'gazelle' into 'img'",
+        'layers = ["xenforo"]\n[tags.heading_1]\ntemplate = "x"': "merged 'heading_1' of 'xenforo'",
+        'layers = ["xenforo"]\nexclude_tags = ["media"]': "'media' tag of 'xenforo' also reads",
+        'layers = ["gazelle"]\n[tags.img]\ntemplate = "x"': "'img' tag of 'gazelle' also reads",
+    }.items():
+        _write(page, "profile", toml)
+        expect(notes).to_contain_text(note)
+    for toml in (
+        PROFILE,
+        'layers = ["common"]\nexclude_tags = ["img"]',
+        "layers = [\"gazelle\"]\n[tags.headline_1]\npattern = 'x'\nreplace = 'y'",
+        "layers = [",
+    ):
+        _write(page, "profile", 'layers = ["gazelle"]\nexclude_tags = ["headline"]')
+        expect(notes).to_be_visible()
+        _write(page, "profile", toml)
+        expect(notes).to_be_hidden()
 
 
 def test_custom_profile_converts_and_leaves_the_list_when_cleared(page: Page) -> None:

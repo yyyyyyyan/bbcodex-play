@@ -2,10 +2,13 @@
 // conversion never freezes the page and the page can stop it.
 
 const BBCODEX_WHEEL = {
-  version: "0.2.0",
-  url: "https://files.pythonhosted.org/packages/c2/03/914f33c8fa9d9906b8a747e838a27478100416779abd0644930c70ca7969/bbcodex-0.2.0-py3-none-any.whl",
-  sha256: "c44c5dc7b741eb11343ffb8755fd46b4aecb1c2799b1505978331ad5b722d1db",
+  version: "0.3.0",
+  url: "https://files.pythonhosted.org/packages/d7/1f/0c779eff530e26c3f8507a840f90e8206a9335dc2a0a691facc0853b5877/bbcodex-0.3.0-py3-none-any.whl",
+  sha256: "e133a96ec4db26137ecbbf401bbf064ee3b0f60561f3849dbd2403ea9ca95b3c",
 };
+
+const CHANGES =
+  "Headings, media tags, mentions, numbered lists such as [list=\"1\"] and unknown tags with an underscore in their name may convert differently.";
 
 const PYODIDE_VERSION = "314.0.8";
 const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
@@ -27,6 +30,20 @@ CUSTOM_PROFILES.mkdir(exist_ok=True)
 CUSTOM_FILES = {
     "profile": CUSTOM_PROFILES / f"{CUSTOM}.toml",
     "preset": profiles.builtin_presets_path() / f"{CUSTOM}.toml",
+}
+MERGED_TAGS = {
+    "gazelle": {
+        "headline": ("[headline=1] to [headline=4]",
+                     ["headline_1", "headline_2", "headline_3", "headline_4"]),
+        "img": ("[img=URL]", ["img_attr"]),
+    },
+    "xenforo": {
+        "heading": ("[heading=1] to [heading=3]",
+                    ["heading_1", "heading_2", "heading_3"]),
+        "media": ("YouTube, Vimeo, Dailymotion and Twitter media",
+                  ["media_youtube_start", "media_youtube", "media_vimeo",
+                   "media_dailymotion", "media_twitter"]),
+    },
 }
 
 
@@ -82,13 +99,45 @@ def _explained(exc, request, kinds):
     return exc
 
 
+def _merged_notes(toml):
+    """Say which tags of a custom profile bbcodex 0.3.0 reads in another way.
+
+    0.3.0 merged some tags of two built-in profiles into one tag each. It gives
+    no error for a profile that still excludes or redefines an old name.
+    """
+    data = tomllib.loads(toml)
+    tags = data.get("tags", {})
+    excluded = data.get("exclude_tags", [])
+    notes = []
+    for layer in data.get("layers", []):
+        for name, (reads, old_names) in MERGED_TAGS.get(layer, {}).items():
+            gone = [
+                old for old in old_names
+                if old in excluded or (old in tags and "pattern" not in tags[old])
+            ]
+            if name in excluded or (name in tags and "attr_as_text" not in tags[name]):
+                notes.append(
+                    f"Since bbcodex 0.3.0, the '{name}' tag of '{layer}' also reads "
+                    f"{reads}, so what your profile does to '{name}' applies there too."
+                )
+            elif gone:
+                names = ", ".join(f"'{old}'" for old in gone)
+                notes.append(
+                    f"bbcodex 0.3.0 merged {names} of '{layer}' into '{name}', so the "
+                    f"old name has no effect. Use '{name}' in your profile instead."
+                )
+    return notes
+
+
 def load(request_json):
     request = json.loads(request_json)
     _write_custom(request)
-    result = {"profile": None, "profile_error": None, "preset_error": None}
+    result = {"profile": None, "profile_error": None, "preset_error": None,
+              "profile_notes": []}
     if request["profile_toml"] is not None:
         try:
             result["profile"] = _profile_info(CUSTOM, [CUSTOM_PROFILES])
+            result["profile_notes"] = _merged_notes(request["profile_toml"])
         except Exception as exc:
             result["profile_error"] = _failure(_explained(exc, request, ["profile"]))
     if request["preset_toml"] is not None:
@@ -212,6 +261,7 @@ async function start() {
   const info = JSON.parse(pyodide.runPython("describe()"));
   calls = { load: pyodide.globals.get("load"), run: pyodide.globals.get("run") };
   info.pyodide = PYODIDE_VERSION;
+  info.changes = CHANGES;
   postMessage({ kind: "ready", info });
 }
 
