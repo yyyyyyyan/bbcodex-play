@@ -428,10 +428,13 @@ function applyState(state) {
     problems.push(`bbcodex ${info.version} has no ${missing.join(" or ")}, so the page uses the default.`);
   }
   if (state.version !== null && state.version !== info.version) {
-    problems.push(`This link comes from another version of bbcodex, and the page runs ${info.version}. ${info.changes}`);
-    problems.push(...KINDS.filter(usedToml).map((kind) => custom[kind].notes.textContent));
+    problems.push(
+      `This link comes from another version of bbcodex, and the page runs ${info.version}.`,
+      ...KINDS.filter(usedToml).map((kind) => custom[kind].notes.textContent),
+      info.changes,
+    );
   }
-  if (problems.length > 0) showHint(problems.join(" "));
+  if (problems.length > 0) showHint(problems.filter(Boolean).join(" "));
 }
 
 function startWorker() {
