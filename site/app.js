@@ -85,6 +85,7 @@ let customProfile = NO_DEFAULTS;
 let restoring = null;
 let presetSetAside = false;
 let entitiesChosen = false;
+let linkPreset = null;
 const chosen = { preset: "", unknownTags: "" };
 
 function profileInfo(name) {
@@ -158,8 +159,9 @@ function profileUnreadable() {
 
 function usedToml(kind) {
   if (kind === "preset" && presetSetAside) return null;
-  const mayUsePreset = kind === "preset" && !chosen.preset && profileUnreadable();
-  if (!usesCustom(kind) && !mayUsePreset) return null;
+  const fromBrokenLink = kind === "preset" && !chosen.preset && profileUnreadable()
+    && linkPreset !== null && linkPreset === customToml(kind);
+  if (!usesCustom(kind) && !fromBrokenLink) return null;
   return customToml(kind);
 }
 
@@ -330,7 +332,10 @@ function applyProfileDefaults(previous = null) {
   const profile = profileInfo(ui.profile.value);
   const repaired = previous === NO_DEFAULTS;
   fillChoices();
-  if (previous === null) entitiesChosen = false;
+  if (previous === null) {
+    entitiesChosen = false;
+    linkPreset = null;
+  }
   if (repaired ? profile.stored === null : profile.stored !== previous?.stored) {
     ui.stored.checked = false;
   }
@@ -402,6 +407,7 @@ function applyState(state) {
     missing.push(`profile ${shortName(state.profile)}`);
   }
   applyProfileDefaults();
+  linkPreset = state.preset_toml;
   if (!lacksToml(state, "preset") && setOption(ui.preset, state.preset)) {
     chosen.preset = state.preset ?? "";
   } else {
@@ -729,6 +735,7 @@ ui.profile.addEventListener("change", () => {
 });
 ui.preset.addEventListener("change", () => {
   chosen.preset = ui.preset.value;
+  linkPreset = null;
   if (chosen.preset === CUSTOM) presetSetAside = false;
 });
 ui.unknownTags.addEventListener("change", () => {
@@ -759,7 +766,10 @@ function openCustom(kind) {
 }
 
 function onTomlInput(kind) {
-  if (kind === "preset") presetSetAside = false;
+  if (kind === "preset") {
+    presetSetAside = false;
+    linkPreset = null;
+  }
   if (info) listCustom(kind, true);
   scheduleConvert();
 }

@@ -1,11 +1,15 @@
 """Test the page in Chromium, with the real bbcodex in Pyodide."""
 
+import base64
 import functools
 import http.server
 import re
 import threading
+import zlib
+from collections.abc import Callable
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import parse_qs
 from urllib.parse import urlencode
 
 import pytest
@@ -28,6 +32,7 @@ OLD_CUSTOM_LINK = (
     "_1mFzAKCFuBKRETyodKQMCpUq4_w854r8YF2Y43jHF-IgD3hPmQmhBHzWgUxSb0QdvZE7vetD60nPGkTGGt49SjaZi"
     "5MHw&preset_z=y0msTC0qVrBViFZKT8tViuXiii7Kz0kt1isuyM_MSS2K5SpJzS3ISSxJVbBVUKqpqU7OzytJzSupralR4gIA"
 )
+BROKEN = 'layers = ["common"]\n[tags.B]\ntemplate = "{content}"\n'
 SLOW = '[tags.slow]\npattern = \'\\[slow\\](?:a|aa)+$\'\nreplace = "x"\n'
 
 
@@ -211,6 +216,78 @@ def test_broken_profile_keeps_the_entities_and_the_preset_of_the_link(
     _write(page, "profile", toml.replace("[tags.B]", "[tags.b]"))
     expect(page.locator("#markdown")).to_have_value("||&amp;copy;||")
     expect(page.locator("#html-entities")).not_to_be_checked()
+
+
+def _shared_toml(page: Page) -> dict[str, str]:
+    """Copy a link, and return the custom TOML in it, decompressed."""
+    fields = parse_qs(_copied_link(page).partition("#")[2])
+    shared = {}
+    for kind in ("profile", "preset"):
+        if f"{kind}_toml" in fields:
+            shared[kind] = fields[f"{kind}_toml"][0]
+        elif f"{kind}_z" in fields:
+            packed = fields[f"{kind}_z"][0]
+            data = base64.urlsafe_b64decode(packed + "=" * (-len(packed) % 4))
+            shared[kind] = zlib.decompress(data, wbits=-15).decode()
+    return shared
+
+
+def test_broken_profile_does_not_share_a_preset_draft(page: Page) -> None:
+    _write(page, "preset", "# Draft for another post\n" + PRESET)
+    page.select_option("#preset", "")
+    page.click("#custom-preset-close")
+    _write(page, "profile", BROKEN)
+    expect(page.locator("#custom-profile-error")).to_be_visible()
+    assert _shared_toml(page) == {"profile": BROKEN}
+
+    page.select_option("#preset", "github")
+    page.select_option("#preset", "")
+    assert _shared_toml(page) == {"profile": BROKEN}
+
+
+def test_broken_profile_shares_the_preset_that_the_visitor_selected(page: Page) -> None:
+    _write(page, "preset", PRESET)
+    _write(page, "profile", BROKEN)
+    expect(page.locator("#custom-profile-error")).to_be_visible()
+    assert _shared_toml(page) == {"profile": BROKEN, "preset": PRESET}
+
+
+def _choose_another_preset(page: Page) -> None:
+    page.select_option("#preset", "github")
+    page.select_option("#preset", "")
+
+
+def _choose_another_profile(page: Page) -> None:
+    page.select_option("#profile", "phpbb")
+    page.select_option("#profile", "custom")
+
+
+def _edit_the_preset(page: Page) -> None:
+    _write(page, "preset", PRESET + "[roles.spoiler.variants.A]\ntemplate = 'x'\n")
+    expect(page.locator("#custom-preset-changes")).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    "change", [_choose_another_preset, _choose_another_profile, _edit_the_preset]
+)
+def test_broken_link_shares_its_own_preset_until_the_visitor_changes_it(
+    page: Page, url: str, change: Callable[[Page], None]
+) -> None:
+    broken = "markdown_preset = 'custom'\n" + BROKEN
+    _open_old_link(page, url, profile_toml=broken, preset_toml=PRESET, text="x")
+    expect(page.locator("#error")).to_be_visible()
+    assert _shared_toml(page) == {"profile": broken, "preset": PRESET}
+
+    change(page)
+    assert _shared_toml(page) == {"profile": broken}
+
+
+def test_profile_draft_that_is_not_selected_is_not_shared(page: Page) -> None:
+    _write(page, "profile", BROKEN)
+    _write(page, "preset", PRESET)
+    expect(page.locator("#custom-profile-error")).to_have_text(re.compile("can't be written"))
+    page.select_option("#profile", "common")
+    assert _shared_toml(page) == {"preset": PRESET}
 
 
 def test_link_from_this_version_shows_no_notice(page: Page, context: BrowserContext) -> None:
