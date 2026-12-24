@@ -5,6 +5,14 @@ const TIMEOUT_MS = 10000;
 const COMPRESS_FROM = 300;
 const LINK_TEXT_LIMIT = 1000000;
 const LINK_HASH_LIMIT = 2 * LINK_TEXT_LIMIT;
+const LINK_TEXTS = {
+  text: { packed: "z", label: "BBCode" },
+  profile_toml: { packed: "profile_z", label: "custom profile" },
+  preset_toml: { packed: "preset_z", label: "custom preset" },
+};
+const CUSTOM = "custom";
+const KINDS = ["profile", "preset"];
+const NO_DEFAULTS = { name: CUSTOM, stored: null, html_entities: false, preset: null, unknown_tags: null };
 const NAME_SHOWN = 40;
 const SAFE_URL = /^(?:https?:|mailto:|#)/i;
 const IMAGE_URL = /^https?:/i;
@@ -52,6 +60,16 @@ const ui = {
   images: $("images"),
   rendered: $("rendered"),
 };
+const custom = Object.fromEntries(KINDS.map((kind) => [kind, {
+  toggle: $(`custom-${kind}-toggle`),
+  pane: $(`custom-${kind}-pane`),
+  input: $(`custom-${kind}`),
+  clear: $(`custom-${kind}-clear`),
+  close: $(`custom-${kind}-close`),
+  error: $(`custom-${kind}-error`),
+  listed: false,
+  read: null,
+}]));
 
 let info = null;
 let worker = null;
@@ -62,9 +80,13 @@ let lastMarkdown = "";
 let restoringHash = false;
 let copyingLink = false;
 let stalledRequest = null;
+let customProfile = NO_DEFAULTS;
+let restoring = null;
+let presetSetAside = false;
 const chosen = { preset: "", unknownTags: "" };
 
 function profileInfo(name) {
+  if (name === CUSTOM) return customProfile;
   return info.profiles.find((p) => p.name === name) || info.profiles[0];
 }
 
@@ -93,7 +115,7 @@ async function compress(text) {
 
 class TooLargeError extends Error {}
 
-async function decompress(text) {
+async function decompress(text, limit) {
   const stream = new Blob([fromBase64Url(text)]).stream()
     .pipeThrough(new DecompressionStream("deflate-raw"));
   const reader = stream.getReader();
@@ -103,7 +125,7 @@ async function decompress(text) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > LINK_TEXT_LIMIT) {
+    if (size > limit) {
       await reader.cancel();
       throw new TooLargeError();
     }
@@ -114,6 +136,27 @@ async function decompress(text) {
 
 function utf8Length(text) {
   return new TextEncoder().encode(text).length;
+}
+
+function customToml(kind) {
+  const toml = custom[kind].input.value;
+  return toml.trim() === "" ? null : toml;
+}
+
+function usesCustom(kind) {
+  const name = kind === "profile"
+    ? ui.profile.value
+    : chosen.preset || profileInfo(ui.profile.value).preset;
+  return name === CUSTOM;
+}
+
+function usedToml(kind) {
+  if (!usesCustom(kind) || (kind === "preset" && presetSetAside)) return null;
+  return customToml(kind);
+}
+
+function customUnread() {
+  return KINDS.some((kind) => customToml(kind) !== custom[kind].read);
 }
 
 function currentChoices() {
@@ -136,16 +179,22 @@ async function buildHash() {
   params.set("stored", choices.stored ? "1" : "0");
   params.set("entities", choices.html_entities ? "1" : "0");
   params.set("escape", choices.escape ? "1" : "0");
-  const text = ui.input.value;
-  if (utf8Length(text) > LINK_TEXT_LIMIT) return null;
-  params.set("text", text);
+  const texts = { text: ui.input.value };
+  for (const kind of KINDS) {
+    const toml = usedToml(kind);
+    if (toml !== null) texts[`${kind}_toml`] = toml;
+  }
+  if (utf8Length(Object.values(texts).join("")) > LINK_TEXT_LIMIT) return null;
+  for (const [name, text] of Object.entries(texts)) params.set(name, text);
   const plain = params.toString();
   let encoded = plain;
   if (plain.length > COMPRESS_FROM && "CompressionStream" in window) {
     try {
-      const packed = await compress(text);
-      params.delete("text");
-      params.set("z", packed);
+      for (const [name, text] of Object.entries(texts)) {
+        const packed = await compress(text);
+        params.delete(name);
+        params.set(LINK_TEXTS[name].packed, packed);
+      }
       const compressed = params.toString();
       if (compressed.length < plain.length) encoded = compressed;
     } catch {
@@ -158,33 +207,43 @@ async function buildHash() {
 async function readHash() {
   if (location.hash.length < 2) return null;
   if (location.hash.length - 1 > LINK_HASH_LIMIT) {
-    return { ...emptyState(), tooLarge: true };
+    return { ...emptyState(), problems: [tooLargeProblem("BBCode")] };
   }
   const params = new URLSearchParams(location.hash.slice(1));
   const state = {
+    ...emptyState(),
     profile: params.get("profile"),
     preset: params.get("preset"),
     unknown_tags: params.get("unknown"),
     stored: flag(params.get("stored")),
     html_entities: flag(params.get("entities")),
     escape: flag(params.get("escape")),
-    text: params.get("text"),
-    damaged: false,
-    tooLarge: false,
+    text: null,
   };
-  if (params.has("z")) {
+  let room = LINK_TEXT_LIMIT;
+  for (const [name, { packed, label }] of Object.entries(LINK_TEXTS)) {
     try {
-      state.text = await decompress(params.get("z"));
+      const text = params.has(packed)
+        ? await decompress(params.get(packed), room)
+        : params.get(name);
+      if (text === null) continue;
+      room -= utf8Length(text);
+      if (room < 0) throw new TooLargeError();
+      state[name] = text;
     } catch (error) {
-      state.text = "";
-      state.tooLarge = error instanceof TooLargeError;
-      state.damaged = !state.tooLarge;
+      if (name === "text") state.text = "";
+      if (error instanceof TooLargeError) {
+        state.problems.push(tooLargeProblem(label));
+        break;
+      }
+      state.problems.push(`The link's ${label} is damaged, so the page could not read it.`);
     }
-  } else if (state.text !== null && utf8Length(state.text) > LINK_TEXT_LIMIT) {
-    state.text = "";
-    state.tooLarge = true;
   }
   return state;
+}
+
+function tooLargeProblem(label) {
+  return `The link holds over ${LINK_TEXT_LIMIT.toLocaleString("en-US")} bytes, so the page did not read its ${label}.`;
 }
 
 function clearHash() {
@@ -194,7 +253,8 @@ function clearHash() {
 function emptyState() {
   return {
     profile: null, preset: null, unknown_tags: null, stored: null,
-    html_entities: null, escape: null, text: "", damaged: false, tooLarge: false,
+    html_entities: null, escape: null, text: "", profile_toml: null,
+    preset_toml: null, problems: [],
   };
 }
 
@@ -236,21 +296,53 @@ function setOption(select, value) {
   return true;
 }
 
-function applyProfileDefaults() {
+function fillProfiles(name) {
+  const names = info.profiles.map((p) => p.name);
+  if (custom.profile.listed) names.push(CUSTOM);
+  ui.profile.replaceChildren(...names.map((n) => new Option(n, n)));
+  if (!setOption(ui.profile, name)) ui.profile.selectedIndex = 0;
+}
+
+function fillChoices() {
   const profile = profileInfo(ui.profile.value);
-  fillSelect(ui.preset, profile.preset, info.presets);
+  const presets = custom.preset.listed ? [...info.presets, CUSTOM] : info.presets;
+  fillSelect(ui.preset, profile.preset, presets);
   fillSelect(ui.unknownTags, profile.unknown_tags, [
     "passthrough",
     "strip",
     "error",
   ]);
-  ui.stored.checked = false;
+  setOption(ui.preset, chosen.preset);
+  setOption(ui.unknownTags, chosen.unknownTags);
+}
+
+function applyProfileDefaults(previous = null) {
+  const profile = profileInfo(ui.profile.value);
+  fillChoices();
+  if (previous === null || profile.stored !== previous.stored) ui.stored.checked = false;
   ui.stored.disabled = profile.stored === null;
   ui.storedLabel.title = profile.stored === null
     ? `Profile '${profile.name}' has no stored form.`
     : `Read the post as ${profile.stored} stores it in its database.`;
-  ui.htmlEntities.checked = profile.html_entities;
+  if (previous === null || profile.html_entities !== previous.html_entities) {
+    ui.htmlEntities.checked = profile.html_entities;
+  }
   syncStored();
+}
+
+function listCustom(kind, select) {
+  const listed = customToml(kind) !== null;
+  if (listed === custom[kind].listed) return;
+  custom[kind].listed = listed;
+  if (kind === "profile") {
+    const previous = ui.profile.value;
+    fillProfiles(listed && select ? CUSTOM : previous);
+    if (ui.profile.value !== previous) applyProfileDefaults();
+  } else {
+    if (listed && select) chosen.preset = CUSTOM;
+    if (!listed && chosen.preset === CUSTOM) chosen.preset = "";
+    fillChoices();
+  }
 }
 
 function syncStored() {
@@ -273,14 +365,29 @@ function shortName(name) {
   return chars.length > NAME_SHOWN ? `'${chars.slice(0, NAME_SHOWN).join("")}…'` : `'${name}'`;
 }
 
+function lacksToml(state, kind) {
+  return state[kind] === CUSTOM && state[`${kind}_toml`] === null;
+}
+
+function applyTexts(state) {
+  if (state.text !== null) ui.input.value = state.text;
+  for (const kind of KINDS) {
+    const toml = state[`${kind}_toml`];
+    if (toml !== null) custom[kind].input.value = toml;
+  }
+  presetSetAside = state.preset_toml === null && customToml("preset") !== null;
+}
+
 function applyState(state) {
   const missing = [];
-  if (!setOption(ui.profile, state.profile)) {
+  chosen.preset = "";
+  chosen.unknownTags = "";
+  if (lacksToml(state, "profile") || !setOption(ui.profile, state.profile)) {
     ui.profile.selectedIndex = 0;
     missing.push(`profile ${shortName(state.profile)}`);
   }
   applyProfileDefaults();
-  if (setOption(ui.preset, state.preset)) {
+  if (!lacksToml(state, "preset") && setOption(ui.preset, state.preset)) {
     chosen.preset = state.preset ?? "";
   } else {
     chosen.preset = "";
@@ -298,12 +405,7 @@ function applyState(state) {
     ui.htmlEntities.checked = state.html_entities;
   }
   if (state.escape !== null) ui.escape.checked = state.escape;
-  if (state.text !== null) ui.input.value = state.text;
-  const problems = [];
-  if (state.damaged) problems.push("The link's BBCode is damaged, so the page could not read it.");
-  if (state.tooLarge) {
-    problems.push(`The link's BBCode is over ${LINK_TEXT_LIMIT.toLocaleString("en-US")} bytes, so the page did not read it.`);
-  }
+  const problems = [...state.problems];
   if (missing.length > 0) {
     problems.push(`bbcodex ${info.version} has no ${missing.join(" or ")}, so the page uses the default.`);
   }
@@ -344,7 +446,7 @@ function convert() {
     return;
   }
   const id = ++nextId;
-  const request = { ...currentChoices(), text: ui.input.value };
+  const request = nextRequest();
   if (JSON.stringify(request) === stalledRequest) return;
   stalledRequest = null;
   const timer = setTimeout(() => onTimeout(id), TIMEOUT_MS);
@@ -352,9 +454,31 @@ function convert() {
   worker.postMessage({ id, request });
 }
 
+function nextRequest() {
+  if (customUnread()) {
+    return { kind: "load", profile_toml: customToml("profile"), preset_toml: customToml("preset") };
+  }
+  if (restoring) {
+    applyState(restoring);
+    restoring = null;
+  }
+  return {
+    kind: "run",
+    ...currentChoices(),
+    text: ui.input.value,
+    profile_toml: usedToml("profile"),
+    preset_toml: usedToml("preset"),
+  };
+}
+
 function onTimeout(id) {
   if (!pending || pending.id !== id) return;
-  stalledRequest = JSON.stringify(pending.request);
+  const { request } = pending;
+  const usesToml = request.profile_toml !== null || request.preset_toml !== null;
+  const advice = usesToml
+    ? "Look for a slow pattern in the custom TOML."
+    : "Report a minimal, redacted example at https://github.com/yyyyyyyan/bbcodex/issues.";
+  stalledRequest = JSON.stringify(request);
   pending = null;
   queued = false;
   worker.terminate();
@@ -363,7 +487,7 @@ function onTimeout(id) {
   showResult({
     error: {
       type: "Timeout",
-      message: `The conversion took more than ${TIMEOUT_MS / 1000} seconds, so the page stopped it. Report a minimal, redacted example at https://github.com/yyyyyyyan/bbcodex/issues.`,
+      message: `The conversion took more than ${TIMEOUT_MS / 1000} seconds, so the page stopped it. ${advice}`,
     },
   });
   ui.loadProgress.value = 0;
@@ -374,11 +498,34 @@ function onTimeout(id) {
 function onResult(id, result) {
   if (!pending || pending.id !== id) return;
   clearTimeout(pending.timer);
+  const { request } = pending;
   pending = null;
+  if (request.kind === "load") {
+    onLoaded(request, result);
+    queued = false;
+    convert();
+    return;
+  }
+  if (result.error && presetSetAside && usesCustom("preset")) {
+    result.error.message += "\n\nThe link holds no custom preset, and the page left yours out. Edit yours to use it.";
+  }
   showResult(result);
   if (queued) {
     queued = false;
     convert();
+  }
+}
+
+function onLoaded(request, result) {
+  const crash = result.crash ? { type: "Error", message: result.crash } : null;
+  for (const kind of KINDS) {
+    custom[kind].read = request[`${kind}_toml`];
+    writeError(custom[kind].error, crash || result[`${kind}_error`]);
+  }
+  if (result.profile) {
+    const previous = customProfile;
+    customProfile = result.profile;
+    if (ui.profile.value === CUSTOM) applyProfileDefaults(previous);
   }
 }
 
@@ -410,40 +557,36 @@ async function onReady(readyInfo) {
   link.textContent = `bbcodex ${info.version}`;
   ui.runs.replaceChildren("Runs ", link, ` in Pyodide ${info.pyodide}`);
   if (firstLoad) {
-    ui.profile.replaceChildren(...info.profiles.map((p) => new Option(p.name, p.name)));
+    fillProfiles(null);
     applyProfileDefaults();
-    const state = await readHash();
-    if (state) {
-      const typed = ui.input.value;
-      applyState(state);
-      ui.input.value = typed;
-      clearHash();
-    }
+    restoring = await readHash();
+    if (restoring) clearHash();
   }
+  for (const kind of KINDS) listCustom(kind, restoring === null);
   setControlsEnabled(true);
   convert();
 }
 
-function showError(error) {
+function writeError(box, error) {
   if (!error) {
-    ui.error.hidden = true;
-    ui.error.textContent = "";
+    box.hidden = true;
+    box.textContent = "";
     return;
   }
-  ui.error.hidden = false;
+  box.hidden = false;
   let text = `${error.type}: ${error.message}`;
   if (error.traceback) {
     text += "\n\nThis looks like a bug in bbcodex. Report a minimal, redacted example at https://github.com/yyyyyyyan/bbcodex/issues.\n\n" + error.traceback;
   }
-  ui.error.textContent = text;
+  box.textContent = text;
 }
 
 function showResult(result) {
   if (result.crash) {
-    showError({ type: "Error", message: result.crash });
+    writeError(ui.error, { type: "Error", message: result.crash });
     return;
   }
-  showError(result.error);
+  writeError(ui.error, result.error);
   lastMarkdown = result.markdown ?? "";
   ui.markdown.value = lastMarkdown;
   render();
@@ -457,7 +600,11 @@ function showIssues(result) {
     ui.issuesNote.textContent = `validate failed: ${result.validate_error.type}: ${result.validate_error.message}`;
     return;
   }
-  const issues = result.issues || [];
+  if (!result.issues) {
+    ui.issuesNote.textContent = "";
+    return;
+  }
+  const { issues } = result;
   if (issues.length === 0) {
     ui.issuesNote.textContent = "validate reports no issues.";
     return;
@@ -550,12 +697,11 @@ if (window.DOMPurify) window.DOMPurify.addHook("afterSanitizeAttributes", keepSa
 ui.input.addEventListener("input", scheduleConvert);
 ui.profile.addEventListener("change", () => {
   applyProfileDefaults();
-  setOption(ui.preset, chosen.preset);
-  setOption(ui.unknownTags, chosen.unknownTags);
   scheduleConvert();
 });
 ui.preset.addEventListener("change", () => {
   chosen.preset = ui.preset.value;
+  if (chosen.preset === CUSTOM) presetSetAside = false;
 });
 ui.unknownTags.addEventListener("change", () => {
   chosen.unknownTags = ui.unknownTags.value;
@@ -573,6 +719,37 @@ ui.clear.addEventListener("click", () => {
   ui.input.focus();
   scheduleConvert();
 });
+
+function openCustom(kind) {
+  for (const other of KINDS) {
+    custom[other].pane.hidden = other !== kind;
+    custom[other].toggle.setAttribute("aria-expanded", String(other === kind));
+  }
+}
+
+function onTomlInput(kind) {
+  if (kind === "preset") presetSetAside = false;
+  if (info) listCustom(kind, true);
+  scheduleConvert();
+}
+
+for (const kind of KINDS) {
+  const { toggle, pane, input, clear, close } = custom[kind];
+  toggle.addEventListener("click", () => {
+    openCustom(pane.hidden ? kind : null);
+    if (!pane.hidden) input.focus();
+  });
+  close.addEventListener("click", () => {
+    openCustom(null);
+    toggle.focus();
+  });
+  clear.addEventListener("click", () => {
+    input.value = "";
+    input.focus();
+    onTomlInput(kind);
+  });
+  input.addEventListener("input", () => onTomlInput(kind));
+}
 
 async function copy(text, button, done) {
   try {
@@ -596,6 +773,10 @@ function flash(button, text) {
 
 ui.copyLink.addEventListener("click", async () => {
   if (copyingLink) return;
+  if (restoring || (ui.profile.value === CUSTOM && customUnread())) {
+    ui.linkStatus.textContent = "bbcodex is still reading the custom TOML. Try again in a moment.";
+    return;
+  }
   copyingLink = true;
   ui.copyLink.disabled = true;
   ui.linkStatus.textContent = "";
@@ -626,7 +807,9 @@ window.addEventListener("hashchange", async () => {
   try {
     const state = await readHash();
     if (state) {
-      applyState(state);
+      applyTexts(state);
+      restoring = state;
+      for (const kind of KINDS) listCustom(kind, false);
       clearHash();
       convert();
     }
@@ -636,6 +819,8 @@ window.addEventListener("hashchange", async () => {
 });
 
 readHash().then((state) => {
-  if (!info) ui.input.value = state && state.text !== null ? state.text : SAMPLE;
+  if (info) return;
+  ui.input.value = SAMPLE;
+  if (state) applyTexts(state);
 });
 startWorker();

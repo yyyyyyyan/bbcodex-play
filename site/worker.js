@@ -14,36 +14,31 @@ const PYODIDE_MJS_INTEGRITY =
 
 const GLUE = `
 import json
+import tomllib
 import traceback
+from pathlib import Path
 
 import bbcodex
-from bbcodex import BBCode, BBCodexError, Preset, Profile
+from bbcodex import BBCode, BBCodexError, Preset, Profile, profiles
 
-try:
-    from bbcodex.profiles import load_profile
-except ImportError:
-    load_profile = None
+CUSTOM = "custom"
+CUSTOM_PROFILES = Path("/custom-profiles")
+CUSTOM_PROFILES.mkdir(exist_ok=True)
+CUSTOM_FILES = {
+    "profile": CUSTOM_PROFILES / f"{CUSTOM}.toml",
+    "preset": profiles.builtin_presets_path() / f"{CUSTOM}.toml",
+}
 
 
-def _profile_info(name):
-    info = {"name": name, "stored": None, "html_entities": False,
-            "preset": None, "unknown_tags": None}
-    if load_profile is None:
-        return info
-    try:
-        resolved = load_profile(name, [])
-    except Exception:
-        return info
-    preset = resolved.default_preset
-    if preset is None:
-        preset = "gfm"
-    info.update(
-        stored=resolved.stored_form,
-        html_entities=bool(resolved.html_entities),
-        preset=str(preset) if isinstance(preset, str) else None,
-        unknown_tags=str(resolved.unknown_tags),
-    )
-    return info
+def _profile_info(name, profile_dirs=()):
+    resolved = profiles.load_profile(name, list(profile_dirs))
+    return {
+        "name": name,
+        "stored": resolved.stored_form,
+        "html_entities": resolved.html_entities,
+        "preset": resolved.default_preset or "gfm",
+        "unknown_tags": resolved.unknown_tags,
+    }
 
 
 def describe():
@@ -54,6 +49,56 @@ def describe():
     })
 
 
+def _write_custom(request):
+    """Write the TOML where bbcodex reads it: presets load only from its own directory.
+
+    bbcodex parses a preset file once per process, so the caches are cleared.
+    """
+    for kind, path in CUSTOM_FILES.items():
+        toml = request[f"{kind}_toml"]
+        if toml is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(toml, encoding="utf-8")
+    profiles._read_preset.cache_clear()
+    profiles._load_builtin_preset.cache_clear()
+
+
+def _explained(exc, request, kinds):
+    """Return a clearer error for a 'tags' or 'roles' that holds no tables."""
+    for kind in kinds:
+        section, noun = {"profile": ("tags", "tag"), "preset": ("roles", "role")}[kind]
+        try:
+            tables = tomllib.loads(request[f"{kind}_toml"] or "").get(section, {})
+        except tomllib.TOMLDecodeError:
+            continue
+        if not isinstance(tables, dict) or not all(
+            isinstance(table, dict) for table in tables.values()
+        ):
+            return TypeError(
+                f"{CUSTOM} {kind}: '{section}' must hold one table per {noun}, "
+                f"such as [{section}.spoiler]"
+            )
+    return exc
+
+
+def load(request_json):
+    request = json.loads(request_json)
+    _write_custom(request)
+    result = {"profile": None, "profile_error": None, "preset_error": None}
+    if request["profile_toml"] is not None:
+        try:
+            result["profile"] = _profile_info(CUSTOM, [CUSTOM_PROFILES])
+        except Exception as exc:
+            result["profile_error"] = _failure(_explained(exc, request, ["profile"]))
+    if request["preset_toml"] is not None:
+        try:
+            profiles.resolve_preset(CUSTOM)
+        except Exception as exc:
+            result["preset_error"] = _failure(_explained(exc, request, ["preset"]))
+    return json.dumps(result)
+
+
 def _line_col(text, position):
     before = text[:position]
     return before.count("\\n") + 1, position - (before.rfind("\\n") + 1) + 1
@@ -61,9 +106,12 @@ def _line_col(text, position):
 
 def _failure(exc):
     expected = isinstance(exc, (BBCodexError, ValueError, TypeError))
+    message = str(exc)
+    for kind, path in CUSTOM_FILES.items():
+        message = message.replace(str(path), f"{CUSTOM} {kind}")
     return {
         "type": type(exc).__name__,
-        "message": str(exc),
+        "message": message,
         "traceback": None if expected else traceback.format_exc(),
     }
 
@@ -80,12 +128,15 @@ def run(request_json):
         kwargs["preset"] = request["preset"]
     if request["unknown_tags"]:
         kwargs["unknown_tags"] = request["unknown_tags"]
+    if request["profile"] == CUSTOM:
+        kwargs["profile_dirs"] = [CUSTOM_PROFILES]
     result = {"markdown": None, "issues": None, "error": None,
               "validate_error": None, "positions_in": "input"}
     try:
+        _write_custom(request)
         converter = BBCode(request["profile"], **kwargs)
     except Exception as exc:
-        result["error"] = _failure(exc)
+        result["error"] = _failure(_explained(exc, request, CUSTOM_FILES))
         return json.dumps(result)
     try:
         result["markdown"] = converter.convert(text)
@@ -109,7 +160,7 @@ def run(request_json):
     return json.dumps(result)
 `;
 
-let run = null;
+let calls = null;
 
 function progress(step, label) {
   postMessage({ kind: "progress", step, label });
@@ -159,7 +210,7 @@ async function start() {
   await micropip.install(`emfs:${path}`);
   pyodide.runPython(GLUE);
   const info = JSON.parse(pyodide.runPython("describe()"));
-  run = pyodide.globals.get("run");
+  calls = { load: pyodide.globals.get("load"), run: pyodide.globals.get("run") };
   info.pyodide = PYODIDE_VERSION;
   postMessage({ kind: "ready", info });
 }
@@ -167,7 +218,7 @@ async function start() {
 onmessage = (event) => {
   const { id, request } = event.data;
   try {
-    const result = JSON.parse(run(JSON.stringify(request)));
+    const result = JSON.parse(calls[request.kind](JSON.stringify(request)));
     postMessage({ kind: "result", id, result });
   } catch (error) {
     postMessage({ kind: "result", id, result: { crash: String(error) } });

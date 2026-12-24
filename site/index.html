@@ -48,14 +48,51 @@
           <input type="checkbox" id="escape" checked disabled>
           Escape Markdown
         </label>
+        <div class="custom" role="group" aria-labelledby="custom-title">
+          <span id="custom-title">Custom</span>
+          <button type="button" id="custom-profile-toggle" aria-label="Custom profile" aria-expanded="false" aria-controls="custom-profile-pane">Profile</button>
+          <button type="button" id="custom-preset-toggle" aria-label="Custom preset" aria-expanded="false" aria-controls="custom-preset-pane">Preset</button>
+        </div>
         <button type="button" id="copy-link" aria-describedby="link-help" disabled>Copy link</button>
-        <span class="status" id="link-help">The copied link includes the full BBCode and selected options.</span>
+        <span class="status" id="link-help">The link includes the full BBCode, the options and the custom TOML they use.</span>
         <span class="status" id="link-status" aria-live="polite"></span>
       </form>
       <p class="hint" id="option-hint" aria-live="polite"></p>
     </div>
 
     <main class="panes">
+      <section class="pane custom-pane" id="custom-profile-pane" aria-labelledby="custom-profile-heading" hidden>
+        <div class="pane-head">
+          <h2 id="custom-profile-heading"><label for="custom-profile">Custom profile</label></h2>
+          <div class="pane-actions">
+            <button type="button" id="custom-profile-clear">Clear</button>
+            <button type="button" id="custom-profile-close">Close</button>
+          </div>
+        </div>
+        <textarea id="custom-profile" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="custom-profile-note" placeholder='layers = ["common"]
+
+[tags.strike]
+role = "strikethrough"'></textarea>
+        <pre class="error" id="custom-profile-error" tabindex="0" role="region" aria-label="Custom profile error" hidden></pre>
+        <p class="note" id="custom-profile-note">Write a profile file, as the <a href="https://bbcodex.md/guide/profiles/">profiles guide</a> describes. The Profile list shows it as <code>custom</code>.</p>
+      </section>
+
+      <section class="pane custom-pane" id="custom-preset-pane" aria-labelledby="custom-preset-heading" hidden>
+        <div class="pane-head">
+          <h2 id="custom-preset-heading"><label for="custom-preset">Custom preset</label></h2>
+          <div class="pane-actions">
+            <button type="button" id="custom-preset-clear">Clear</button>
+            <button type="button" id="custom-preset-close">Close</button>
+          </div>
+        </div>
+        <textarea id="custom-preset" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="custom-preset-note" placeholder='layers = ["gfm"]
+
+[roles.spoiler]
+template = "||{content}||"'></textarea>
+        <pre class="error" id="custom-preset-error" tabindex="0" role="region" aria-label="Custom preset error" hidden></pre>
+        <p class="note" id="custom-preset-note">Write a preset file, as the <a href="https://bbcodex.md/guide/presets/">presets guide</a> describes. The Preset list shows it as <code>custom</code>.</p>
+      </section>
+
       <section class="pane input-pane" aria-labelledby="input-heading">
         <div class="pane-head">
           <h2 id="input-heading"><label for="input">BBCode</label></h2>
