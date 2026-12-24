@@ -429,7 +429,7 @@ function applyState(state) {
   }
   if (state.version !== null && state.version !== info.version) {
     problems.push(
-      `This link comes from another version of bbcodex, and the page runs ${info.version}.`,
+      `This link is from another bbcodex version. The page runs ${info.version}.`,
       ...KINDS.filter(usedToml).map((kind) => custom[kind].notes.textContent),
       info.changes,
     );

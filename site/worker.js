@@ -173,7 +173,7 @@ def _profile_notes(toml):
             elif gone:
                 notes.append(
                     f"bbcodex 0.3.0 merged {_quoted(gone)} of '{layer}' into '{name}', "
-                    f"which reads {reads}. Use '{name}': the old name has no effect."
+                    f"which reads {reads}. The old name has no effect."
                 )
     return notes
 

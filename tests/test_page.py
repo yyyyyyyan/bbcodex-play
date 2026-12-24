@@ -119,7 +119,7 @@ def test_link_from_bbcodex_0_2_0_opens_and_says_what_changed(page: Page, url: st
     expect(page.locator("#preset")).to_have_value("reddit")
     expect(page.locator("#unknown-tags")).to_have_value("strip")
     hint = page.locator("#option-hint")
-    expect(hint).to_contain_text("comes from another version of bbcodex, and the page runs 0.3.0")
+    expect(hint).to_contain_text("is from another bbcodex version. The page runs 0.3.0")
     expect(hint).to_contain_text("Headings")
 
 
