@@ -8,7 +8,7 @@ const BBCODEX_WHEEL = {
 };
 
 const CHANGES =
-  "Headings, media tags, mentions, numbered lists such as [list=\"1\"] and unknown tags with an underscore in their name may convert differently.";
+  "Headings, media, mentions, [list=\"1\"] and unknown tags such as [foo_bar] may convert differently.";
 
 const PYODIDE_VERSION = "314.0.8";
 const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
@@ -113,18 +113,20 @@ def _merged_notes(toml):
         for name, (reads, old_names) in MERGED_TAGS.get(layer, {}).items():
             gone = [
                 old for old in old_names
-                if old in excluded or (old in tags and "pattern" not in tags[old])
+                if old in excluded
+                or (old in tags and not {"pattern", "open"} & tags[old].keys())
             ]
             if name in excluded or (name in tags and "attr_as_text" not in tags[name]):
                 notes.append(
                     f"Since bbcodex 0.3.0, the '{name}' tag of '{layer}' also reads "
-                    f"{reads}, so what your profile does to '{name}' applies there too."
+                    f"{reads}. Your profile replaces or excludes it, so check how "
+                    "those convert."
                 )
             elif gone:
                 names = ", ".join(f"'{old}'" for old in gone)
                 notes.append(
-                    f"bbcodex 0.3.0 merged {names} of '{layer}' into '{name}', so the "
-                    f"old name has no effect. Use '{name}' in your profile instead."
+                    f"bbcodex 0.3.0 merged {names} of '{layer}' into '{name}'. "
+                    f"Use '{name}' instead: the old name has no effect."
                 )
     return notes
 

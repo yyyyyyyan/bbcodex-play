@@ -112,7 +112,7 @@ def test_link_from_bbcodex_0_2_0_opens_and_says_what_changed(page: Page, url: st
     expect(page.locator("#preset")).to_have_value("reddit")
     expect(page.locator("#unknown-tags")).to_have_value("strip")
     hint = page.locator("#option-hint")
-    expect(hint).to_contain_text("This page now runs bbcodex 0.3.0")
+    expect(hint).to_contain_text("made with another version of bbcodex, and this page runs 0.3.0")
     expect(hint).to_contain_text("Headings")
 
 
@@ -122,7 +122,11 @@ def test_custom_link_from_bbcodex_0_2_0_names_the_merged_tag(page: Page, url: st
     expect(page.locator("#preset")).to_have_value("custom")
     expect(page.locator("#html-entities")).to_be_checked()
     expect(page.locator("#markdown")).to_have_value(re.compile(r"^# One\n\n~~old~~ \|\|x\|\|"))
-    expect(page.locator("#option-hint")).to_contain_text("merged 'headline_1' of 'gazelle'")
+    hint = page.locator("#option-hint")
+    expect(hint).to_contain_text("merged 'headline_1' of 'gazelle' into 'headline'")
+    for width, height in [(1280, 800), (390, 844)]:
+        page.set_viewport_size({"width": width, "height": height})
+        expect(hint).to_be_in_viewport(ratio=1)
 
 
 def test_link_from_this_version_shows_no_notice(page: Page, context: BrowserContext) -> None:
@@ -144,6 +148,7 @@ def test_profile_pane_names_the_tags_that_0_3_0_merged(page: Page) -> None:
         'layers = ["xenforo"]\n[tags.heading_1]\ntemplate = "x"': "merged 'heading_1' of 'xenforo'",
         'layers = ["xenforo"]\nexclude_tags = ["media"]': "'media' tag of 'xenforo' also reads",
         'layers = ["gazelle"]\n[tags.img]\ntemplate = "x"': "'img' tag of 'gazelle' also reads",
+        "layers = ['gazelle']\n[tags.headline]\npattern = 'x'\nreplace = 'y'": "[headline=4]",
     }.items():
         _write(page, "profile", toml)
         expect(notes).to_contain_text(note)
@@ -151,6 +156,7 @@ def test_profile_pane_names_the_tags_that_0_3_0_merged(page: Page) -> None:
         PROFILE,
         'layers = ["common"]\nexclude_tags = ["img"]',
         "layers = [\"gazelle\"]\n[tags.headline_1]\npattern = 'x'\nreplace = 'y'",
+        "layers = ['gazelle']\n[tags.headline_1]\ntemplate = 'x'\nopen = '%%'\nclose = '%%'",
         "layers = [",
     ):
         _write(page, "profile", 'layers = ["gazelle"]\nexclude_tags = ["headline"]')

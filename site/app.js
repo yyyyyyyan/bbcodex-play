@@ -413,7 +413,7 @@ function applyState(state) {
     problems.push(`bbcodex ${info.version} has no ${missing.join(" or ")}, so the page uses the default.`);
   }
   if (state.version !== null && state.version !== info.version) {
-    problems.push(`This page now runs bbcodex ${info.version}, and the link was made with another version. ${info.changes}`);
+    problems.push(`The link was made with another version of bbcodex, and this page runs ${info.version}. ${info.changes}`);
     if (usesCustom("profile")) problems.push(ui.profileNotes.textContent);
   }
   if (problems.length > 0) showHint(problems.join(" "));
