@@ -6,6 +6,7 @@ import re
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from playwright.sync_api import BrowserContext
@@ -78,6 +79,12 @@ def _write(page: Page, kind: str, toml: str) -> None:
     page.fill(f"#custom-{kind}", toml)
 
 
+def _open_old_link(page: Page, url: str, **params: str) -> None:
+    """Open a link as the page wrote it with bbcodex 0.2.0, without a version."""
+    defaults = {"profile": "custom", "stored": "0", "entities": "0", "escape": "1"}
+    page.goto(f"{url}#{urlencode(defaults | params)}")
+
+
 def _options(page: Page, select: str) -> list[str]:
     return page.locator(f"{select} option").evaluate_all("all => all.map((o) => o.value)")
 
@@ -112,7 +119,7 @@ def test_link_from_bbcodex_0_2_0_opens_and_says_what_changed(page: Page, url: st
     expect(page.locator("#preset")).to_have_value("reddit")
     expect(page.locator("#unknown-tags")).to_have_value("strip")
     hint = page.locator("#option-hint")
-    expect(hint).to_contain_text("made with another version of bbcodex, and this page runs 0.3.0")
+    expect(hint).to_contain_text("comes from another version of bbcodex, and the page runs 0.3.0")
     expect(hint).to_contain_text("Headings")
 
 
@@ -127,6 +134,83 @@ def test_custom_link_from_bbcodex_0_2_0_names_the_merged_tag(page: Page, url: st
     for width, height in [(1280, 800), (390, 844)]:
         page.set_viewport_size({"width": width, "height": height})
         expect(hint).to_be_in_viewport(ratio=1)
+
+
+@pytest.mark.parametrize(
+    ("key", "box", "advice"),
+    [("A", "[box=a]", ""), ("'\"show\"'", '[box="show"]', "write [tags.box.variants.show]")],
+)
+def test_variant_that_matches_more_is_noted_in_the_link_and_the_pane(
+    page: Page, url: str, key: str, box: str, advice: str
+) -> None:
+    kept, hidden = ("{content}", "") if key == "A" else ("", "{content}")
+    toml = (
+        f'layers = ["common"]\n[tags.box]\ntemplate = "{kept}"\n'
+        f'[tags.box.variants.{key}]\ntemplate = "{hidden}"\n'
+    )
+    _open_old_link(page, url, profile_toml=toml, text=f"List: {box}Bring water.[/box] Done.")
+    expect(page.locator("#markdown")).to_have_value("List:  Done.")
+    for notes in (page.locator("#option-hint"), page.locator("#custom-profile-changes")):
+        expect(notes).to_contain_text("whatever its case and quotes")
+        expect(notes).to_contain_text("variants of 'box' can apply to more tags")
+        expect(notes).to_contain_text("a different template can hide text")
+        expect(notes).to_contain_text(advice)
+    page.click("#custom-profile-toggle")
+    expect(page.locator("#custom-profile-changes")).to_be_visible()
+
+
+def test_preset_variants_are_noted_and_other_presets_are_not(page: Page, url: str) -> None:
+    toml = PRESET + "[roles.spoiler.variants.A]\ntemplate = ''\n"
+    text = "[spoiler=a]x[/spoiler]"
+    _open_old_link(page, url, profile="common", preset="custom", preset_toml=toml, text=text)
+    expect(page.locator("#option-hint")).to_contain_text("variants of 'spoiler'")
+    page.click("#custom-preset-toggle")
+    expect(page.locator("#custom-preset-changes")).to_contain_text("variants of 'spoiler'")
+    page.fill("#custom-preset", PRESET)
+    expect(page.locator("#custom-preset-changes")).to_be_hidden()
+
+
+def test_repaired_profile_keeps_the_options_of_the_link(page: Page, url: str) -> None:
+    toml = 'layers = ["phpbb"]\n[tags.font-size]\ntemplate = "{content}"\n'
+    text = "[b:1abcd2ef]Saved[/b:1abcd2ef] &amp; valid"
+    _open_old_link(page, url, stored="1", profile_toml=toml, text=text)
+    expect(page.locator("#error")).to_contain_text("font-size")
+    assert "stored=1" in _copied_link(page)
+
+    _write(page, "profile", toml.replace("font-size", "font_size"))
+    expect(page.locator("#markdown")).to_have_value("**Saved** & valid")
+    expect(page.locator("#stored")).to_be_checked()
+    expect(page.locator("#stored")).to_be_enabled()
+    assert "stored=1" in _copied_link(page)
+
+
+def test_repaired_profile_without_a_stored_form_turns_it_off(page: Page, url: str) -> None:
+    toml = "layers = ['common']\n[tags.B]\ntemplate = 'x'"
+    _open_old_link(page, url, stored="1", profile_toml=toml, text="[b]x[/b]")
+    expect(page.locator("#stored")).to_be_checked()
+    _write(page, "profile", "layers = ['common']")
+    expect(page.locator("#markdown")).to_have_value("**x**")
+    expect(page.locator("#stored")).not_to_be_checked()
+    expect(page.locator("#html-entities")).to_be_enabled()
+
+
+def test_broken_profile_keeps_the_entities_and_the_preset_of_the_link(
+    page: Page, url: str
+) -> None:
+    toml = (
+        "layers = ['common']\nmarkdown_preset = 'custom'\nhtml_entities = true\n"
+        "[tags.B]\ntemplate = 'x'"
+    )
+    text = "[spoiler]&copy;[/spoiler]"
+    _open_old_link(page, url, profile_toml=toml, preset_toml=PRESET, text=text)
+    expect(page.locator("#error")).to_contain_text("can't be written as [B]")
+    link = _copied_link(page)
+    assert "entities=0" in link
+    assert "preset_toml=" in link or "preset_z=" in link
+
+    _write(page, "profile", toml.replace("[tags.B]", "[tags.b]"))
+    expect(page.locator("#markdown")).to_have_value("||&amp;copy;||")
+    expect(page.locator("#html-entities")).not_to_be_checked()
 
 
 def test_link_from_this_version_shows_no_notice(page: Page, context: BrowserContext) -> None:
@@ -146,6 +230,8 @@ def test_profile_pane_names_the_tags_that_0_3_0_merged(page: Page) -> None:
     for toml, note in {
         'layers = ["gazelle"]\nexclude_tags = ["img_attr"]': "merged 'img_attr' of 'gazelle' into 'img'",
         'layers = ["xenforo"]\n[tags.heading_1]\ntemplate = "x"': "merged 'heading_1' of 'xenforo'",
+        '[tags.foo_bar]\ntemplate = ""': "so 'foo_bar' now applies. A template without {content}",
+        'layers = ["gazelle"]\nexclude_tags = ["headline_2"]': "reads [headline=1] to [headline=4]",
         'layers = ["xenforo"]\nexclude_tags = ["media"]': "'media' tag of 'xenforo' also reads",
         'layers = ["gazelle"]\n[tags.img]\ntemplate = "x"': "'img' tag of 'gazelle' also reads",
         "layers = ['gazelle']\n[tags.headline]\npattern = 'x'\nreplace = 'y'": "[headline=4]",

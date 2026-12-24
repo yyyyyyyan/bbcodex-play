@@ -35,7 +35,6 @@ const SAMPLE = `[b]bbcodex[/b] converts BBCode to [i]Markdown[/i].
 const $ = (id) => document.getElementById(id);
 const ui = {
   runs: $("runs"),
-  profileNotes: $("custom-profile-changes"),
   loading: $("loading"),
   loadProgress: $("load-progress"),
   loadLabel: $("load-label"),
@@ -68,6 +67,7 @@ const custom = Object.fromEntries(KINDS.map((kind) => [kind, {
   clear: $(`custom-${kind}-clear`),
   close: $(`custom-${kind}-close`),
   error: $(`custom-${kind}-error`),
+  notes: $(`custom-${kind}-changes`),
   listed: false,
   read: null,
 }]));
@@ -84,6 +84,7 @@ let stalledRequest = null;
 let customProfile = NO_DEFAULTS;
 let restoring = null;
 let presetSetAside = false;
+let entitiesChosen = false;
 const chosen = { preset: "", unknownTags: "" };
 
 function profileInfo(name) {
@@ -151,8 +152,14 @@ function usesCustom(kind) {
   return name === CUSTOM;
 }
 
+function profileUnreadable() {
+  return profileInfo(ui.profile.value) === NO_DEFAULTS;
+}
+
 function usedToml(kind) {
-  if (!usesCustom(kind) || (kind === "preset" && presetSetAside)) return null;
+  if (kind === "preset" && presetSetAside) return null;
+  const mayUsePreset = kind === "preset" && !chosen.preset && profileUnreadable();
+  if (!usesCustom(kind) && !mayUsePreset) return null;
   return customToml(kind);
 }
 
@@ -321,13 +328,17 @@ function fillChoices() {
 
 function applyProfileDefaults(previous = null) {
   const profile = profileInfo(ui.profile.value);
+  const repaired = previous === NO_DEFAULTS;
   fillChoices();
-  if (previous === null || profile.stored !== previous.stored) ui.stored.checked = false;
+  if (previous === null) entitiesChosen = false;
+  if (repaired ? profile.stored === null : profile.stored !== previous?.stored) {
+    ui.stored.checked = false;
+  }
   ui.stored.disabled = profile.stored === null;
   ui.storedLabel.title = profile.stored === null
     ? `Profile '${profile.name}' has no stored form.`
     : `Read the post as ${profile.stored} stores it in its database.`;
-  if (previous === null || profile.html_entities !== previous.html_entities) {
+  if (profile.html_entities !== previous?.html_entities && !(repaired && entitiesChosen)) {
     ui.htmlEntities.checked = profile.html_entities;
   }
   syncStored();
@@ -385,6 +396,7 @@ function applyState(state) {
   const missing = [];
   chosen.preset = "";
   chosen.unknownTags = "";
+  if (!custom.profile.error.hidden) customProfile = NO_DEFAULTS;
   if (lacksToml(state, "profile") || !setOption(ui.profile, state.profile)) {
     ui.profile.selectedIndex = 0;
     missing.push(`profile ${shortName(state.profile)}`);
@@ -402,10 +414,13 @@ function applyState(state) {
     chosen.unknownTags = "";
     missing.push(`unknown tags option ${shortName(state.unknown_tags)}`);
   }
-  if (state.stored !== null && !ui.stored.disabled) ui.stored.checked = state.stored;
+  if (state.stored !== null && (!ui.stored.disabled || profileUnreadable())) {
+    ui.stored.checked = state.stored;
+  }
   syncStored();
   if (state.html_entities !== null && !ui.htmlEntities.disabled) {
     ui.htmlEntities.checked = state.html_entities;
+    entitiesChosen = true;
   }
   if (state.escape !== null) ui.escape.checked = state.escape;
   const problems = [...state.problems];
@@ -413,8 +428,8 @@ function applyState(state) {
     problems.push(`bbcodex ${info.version} has no ${missing.join(" or ")}, so the page uses the default.`);
   }
   if (state.version !== null && state.version !== info.version) {
-    problems.push(`The link was made with another version of bbcodex, and this page runs ${info.version}. ${info.changes}`);
-    if (usesCustom("profile")) problems.push(ui.profileNotes.textContent);
+    problems.push(`This link comes from another version of bbcodex, and the page runs ${info.version}. ${info.changes}`);
+    problems.push(...KINDS.filter(usedToml).map((kind) => custom[kind].notes.textContent));
   }
   if (problems.length > 0) showHint(problems.join(" "));
 }
@@ -528,9 +543,10 @@ function onLoaded(request, result) {
   for (const kind of KINDS) {
     custom[kind].read = request[`${kind}_toml`];
     writeError(custom[kind].error, crash || result[`${kind}_error`]);
+    const { notes } = custom[kind];
+    notes.textContent = (result[`${kind}_notes`] ?? []).join(" ");
+    notes.hidden = notes.textContent === "";
   }
-  ui.profileNotes.textContent = (result.profile_notes ?? []).join(" ");
-  ui.profileNotes.hidden = ui.profileNotes.textContent === "";
   if (result.profile) {
     const previous = customProfile;
     customProfile = result.profile;
@@ -718,6 +734,9 @@ ui.unknownTags.addEventListener("change", () => {
 for (const control of [ui.preset, ui.unknownTags, ui.htmlEntities, ui.escape]) {
   control.addEventListener("change", scheduleConvert);
 }
+ui.htmlEntities.addEventListener("change", () => {
+  entitiesChosen = true;
+});
 ui.stored.addEventListener("change", () => {
   syncStored();
   scheduleConvert();
