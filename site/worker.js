@@ -2,10 +2,13 @@
 // conversion never freezes the page and the page can stop it.
 
 const BBCODEX_WHEEL = {
-  version: "0.2.0",
-  url: "https://files.pythonhosted.org/packages/c2/03/914f33c8fa9d9906b8a747e838a27478100416779abd0644930c70ca7969/bbcodex-0.2.0-py3-none-any.whl",
-  sha256: "c44c5dc7b741eb11343ffb8755fd46b4aecb1c2799b1505978331ad5b722d1db",
+  version: "0.3.0",
+  url: "https://files.pythonhosted.org/packages/d7/1f/0c779eff530e26c3f8507a840f90e8206a9335dc2a0a691facc0853b5877/bbcodex-0.3.0-py3-none-any.whl",
+  sha256: "e133a96ec4db26137ecbbf401bbf064ee3b0f60561f3849dbd2403ea9ca95b3c",
 };
+
+const CHANGES =
+  "Headings, media, mentions, [list=\"1\"] and tags such as [foo_bar] may convert differently.";
 
 const PYODIDE_VERSION = "314.0.8";
 const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
@@ -14,6 +17,7 @@ const PYODIDE_MJS_INTEGRITY =
 
 const GLUE = `
 import json
+import re
 import tomllib
 import traceback
 from pathlib import Path
@@ -27,6 +31,20 @@ CUSTOM_PROFILES.mkdir(exist_ok=True)
 CUSTOM_FILES = {
     "profile": CUSTOM_PROFILES / f"{CUSTOM}.toml",
     "preset": profiles.builtin_presets_path() / f"{CUSTOM}.toml",
+}
+MERGED_TAGS = {
+    "gazelle": {
+        "headline": ("[headline=1] to [headline=4]",
+                     ["headline_1", "headline_2", "headline_3", "headline_4"]),
+        "img": ("[img=URL]", ["img_attr"]),
+    },
+    "xenforo": {
+        "heading": ("[heading=1] to [heading=3]",
+                    ["heading_1", "heading_2", "heading_3"]),
+        "media": ("YouTube, Vimeo, Dailymotion and Twitter media",
+                  ["media_youtube_start", "media_youtube", "media_vimeo",
+                   "media_dailymotion", "media_twitter"]),
+    },
 }
 
 
@@ -82,18 +100,101 @@ def _explained(exc, request, kinds):
     return exc
 
 
+def _quoted(names):
+    return ", ".join(f"'{name}'" for name in names)
+
+
+def _variant_notes(data, section):
+    """Say that the variants of a custom profile or preset match more in 0.3.0.
+
+    0.2.0 compared a variant's key with the whole attribute as written.
+    """
+    tables = {
+        name: table["variants"] for name, table in data.get(section, {}).items()
+        if table.get("variants")
+    }
+    if not tables:
+        return []
+    notes = [
+        "Since bbcodex 0.3.0, a variant matches the first value of the attribute, "
+        "whatever its case and quotes. So the variants of "
+        f"{_quoted(tables)} can apply to more tags, and a different template can "
+        "hide text."
+    ]
+    for name, variants in tables.items():
+        for key in variants:
+            plain = key.strip()[1:-1]
+            if not re.fullmatch(r"""(["']).+\\1""", key.strip()):
+                continue
+            advice = f"'{plain}' applies instead."
+            if plain not in variants:
+                bare = re.fullmatch(r"[A-Za-z0-9_-]+", plain)
+                advice = f"write [{section}.{name}.variants.{plain if bare else json.dumps(plain)}]."
+            notes.append(f"The key '{key}' of '{name}' no longer matches: {advice}")
+    return notes
+
+
+def _profile_notes(toml):
+    """Say what bbcodex 0.3.0 reads in another way in a custom profile.
+
+    0.3.0 merged some tags of two built-in profiles into one tag each. It gives
+    no error for a profile that still excludes or redefines an old name.
+    """
+    data = tomllib.loads(toml)
+    tags = data.get("tags", {})
+    excluded = data.get("exclude_tags", [])
+    notes = _variant_notes(data, "tags")
+    merged = {
+        old for layer in data.get("layers", [])
+        for _, old_names in MERGED_TAGS.get(layer, {}).values() for old in old_names
+    }
+    named = [
+        name for name, table in tags.items()
+        if "_" in name and name not in merged and not {"pattern", "open"} & table.keys()
+    ]
+    if named:
+        notes.append(
+            f"Since bbcodex 0.3.0, a tag name can hold an underscore, so {_quoted(named)} "
+            "now applies. A template without {content} hides the text."
+        )
+    for layer in data.get("layers", []):
+        for name, (reads, old_names) in MERGED_TAGS.get(layer, {}).items():
+            gone = [
+                old for old in old_names
+                if old in excluded
+                or (old in tags and not {"pattern", "open"} & tags[old].keys())
+            ]
+            if name in excluded or (name in tags and "attr_as_text" not in tags[name]):
+                notes.append(
+                    f"Since bbcodex 0.3.0, the '{name}' tag of '{layer}' also reads "
+                    f"{reads}. Your profile replaces or excludes it, so check how "
+                    "those convert."
+                )
+            elif gone:
+                notes.append(
+                    f"bbcodex 0.3.0 merged {_quoted(gone)} of '{layer}' into '{name}', "
+                    f"which reads {reads}. The old name has no effect."
+                )
+    return notes
+
+
 def load(request_json):
     request = json.loads(request_json)
     _write_custom(request)
-    result = {"profile": None, "profile_error": None, "preset_error": None}
+    result = {"profile": None, "profile_error": None, "preset_error": None,
+              "profile_notes": [], "preset_notes": []}
     if request["profile_toml"] is not None:
         try:
             result["profile"] = _profile_info(CUSTOM, [CUSTOM_PROFILES])
+            result["profile_notes"] = _profile_notes(request["profile_toml"])
         except Exception as exc:
             result["profile_error"] = _failure(_explained(exc, request, ["profile"]))
     if request["preset_toml"] is not None:
         try:
             profiles.resolve_preset(CUSTOM)
+            result["preset_notes"] = _variant_notes(
+                tomllib.loads(request["preset_toml"]), "roles"
+            )
         except Exception as exc:
             result["preset_error"] = _failure(_explained(exc, request, ["preset"]))
     return json.dumps(result)
@@ -212,6 +313,7 @@ async function start() {
   const info = JSON.parse(pyodide.runPython("describe()"));
   calls = { load: pyodide.globals.get("load"), run: pyodide.globals.get("run") };
   info.pyodide = PYODIDE_VERSION;
+  info.changes = CHANGES;
   postMessage({ kind: "ready", info });
 }
 

@@ -67,6 +67,7 @@ const custom = Object.fromEntries(KINDS.map((kind) => [kind, {
   clear: $(`custom-${kind}-clear`),
   close: $(`custom-${kind}-close`),
   error: $(`custom-${kind}-error`),
+  notes: $(`custom-${kind}-changes`),
   listed: false,
   read: null,
 }]));
@@ -83,6 +84,8 @@ let stalledRequest = null;
 let customProfile = NO_DEFAULTS;
 let restoring = null;
 let presetSetAside = false;
+let entitiesChosen = false;
+let linkPreset = null;
 const chosen = { preset: "", unknownTags: "" };
 
 function profileInfo(name) {
@@ -150,8 +153,15 @@ function usesCustom(kind) {
   return name === CUSTOM;
 }
 
+function profileUnreadable() {
+  return profileInfo(ui.profile.value) === NO_DEFAULTS;
+}
+
 function usedToml(kind) {
-  if (!usesCustom(kind) || (kind === "preset" && presetSetAside)) return null;
+  if (kind === "preset" && presetSetAside) return null;
+  const fromBrokenLink = kind === "preset" && !chosen.preset && profileUnreadable()
+    && linkPreset !== null && linkPreset === customToml(kind);
+  if (!usesCustom(kind) && !fromBrokenLink) return null;
   return customToml(kind);
 }
 
@@ -173,6 +183,7 @@ function currentChoices() {
 async function buildHash() {
   const choices = currentChoices();
   const params = new URLSearchParams();
+  params.set("bbcodex", info.version);
   params.set("profile", choices.profile);
   if (choices.preset) params.set("preset", choices.preset);
   if (choices.unknown_tags) params.set("unknown", choices.unknown_tags);
@@ -212,6 +223,7 @@ async function readHash() {
   const params = new URLSearchParams(location.hash.slice(1));
   const state = {
     ...emptyState(),
+    version: params.get("bbcodex") ?? "unknown",
     profile: params.get("profile"),
     preset: params.get("preset"),
     unknown_tags: params.get("unknown"),
@@ -254,7 +266,7 @@ function emptyState() {
   return {
     profile: null, preset: null, unknown_tags: null, stored: null,
     html_entities: null, escape: null, text: "", profile_toml: null,
-    preset_toml: null, problems: [],
+    preset_toml: null, problems: [], version: null,
   };
 }
 
@@ -318,13 +330,20 @@ function fillChoices() {
 
 function applyProfileDefaults(previous = null) {
   const profile = profileInfo(ui.profile.value);
+  const repaired = previous === NO_DEFAULTS;
   fillChoices();
-  if (previous === null || profile.stored !== previous.stored) ui.stored.checked = false;
+  if (previous === null) {
+    entitiesChosen = false;
+    linkPreset = null;
+  }
+  if (repaired ? profile.stored === null : profile.stored !== previous?.stored) {
+    ui.stored.checked = false;
+  }
   ui.stored.disabled = profile.stored === null;
   ui.storedLabel.title = profile.stored === null
     ? `Profile '${profile.name}' has no stored form.`
     : `Read the post as ${profile.stored} stores it in its database.`;
-  if (previous === null || profile.html_entities !== previous.html_entities) {
+  if (profile.html_entities !== previous?.html_entities && !(repaired && entitiesChosen)) {
     ui.htmlEntities.checked = profile.html_entities;
   }
   syncStored();
@@ -382,11 +401,13 @@ function applyState(state) {
   const missing = [];
   chosen.preset = "";
   chosen.unknownTags = "";
+  if (!custom.profile.error.hidden) customProfile = NO_DEFAULTS;
   if (lacksToml(state, "profile") || !setOption(ui.profile, state.profile)) {
     ui.profile.selectedIndex = 0;
     missing.push(`profile ${shortName(state.profile)}`);
   }
   applyProfileDefaults();
+  linkPreset = state.preset_toml;
   if (!lacksToml(state, "preset") && setOption(ui.preset, state.preset)) {
     chosen.preset = state.preset ?? "";
   } else {
@@ -399,17 +420,27 @@ function applyState(state) {
     chosen.unknownTags = "";
     missing.push(`unknown tags option ${shortName(state.unknown_tags)}`);
   }
-  if (state.stored !== null && !ui.stored.disabled) ui.stored.checked = state.stored;
+  if (state.stored !== null && (!ui.stored.disabled || profileUnreadable())) {
+    ui.stored.checked = state.stored;
+  }
   syncStored();
   if (state.html_entities !== null && !ui.htmlEntities.disabled) {
     ui.htmlEntities.checked = state.html_entities;
+    entitiesChosen = true;
   }
   if (state.escape !== null) ui.escape.checked = state.escape;
   const problems = [...state.problems];
   if (missing.length > 0) {
     problems.push(`bbcodex ${info.version} has no ${missing.join(" or ")}, so the page uses the default.`);
   }
-  if (problems.length > 0) showHint(problems.join(" "));
+  if (state.version !== null && state.version !== info.version) {
+    problems.push(
+      `This link is from another bbcodex version. The page runs ${info.version}.`,
+      ...KINDS.filter(usedToml).map((kind) => custom[kind].notes.textContent),
+      info.changes,
+    );
+  }
+  if (problems.length > 0) showHint(problems.filter(Boolean).join(" "));
 }
 
 function startWorker() {
@@ -521,6 +552,9 @@ function onLoaded(request, result) {
   for (const kind of KINDS) {
     custom[kind].read = request[`${kind}_toml`];
     writeError(custom[kind].error, crash || result[`${kind}_error`]);
+    const { notes } = custom[kind];
+    notes.textContent = (result[`${kind}_notes`] ?? []).join(" ");
+    notes.hidden = notes.textContent === "";
   }
   if (result.profile) {
     const previous = customProfile;
@@ -701,6 +735,7 @@ ui.profile.addEventListener("change", () => {
 });
 ui.preset.addEventListener("change", () => {
   chosen.preset = ui.preset.value;
+  linkPreset = null;
   if (chosen.preset === CUSTOM) presetSetAside = false;
 });
 ui.unknownTags.addEventListener("change", () => {
@@ -709,6 +744,9 @@ ui.unknownTags.addEventListener("change", () => {
 for (const control of [ui.preset, ui.unknownTags, ui.htmlEntities, ui.escape]) {
   control.addEventListener("change", scheduleConvert);
 }
+ui.htmlEntities.addEventListener("change", () => {
+  entitiesChosen = true;
+});
 ui.stored.addEventListener("change", () => {
   syncStored();
   scheduleConvert();
@@ -728,7 +766,10 @@ function openCustom(kind) {
 }
 
 function onTomlInput(kind) {
-  if (kind === "preset") presetSetAside = false;
+  if (kind === "preset") {
+    presetSetAside = false;
+    linkPreset = null;
+  }
   if (info) listCustom(kind, true);
   scheduleConvert();
 }

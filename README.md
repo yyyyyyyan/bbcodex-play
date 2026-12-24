@@ -36,13 +36,15 @@ layers = ["common"]
 role = "strikethrough"
 ```
 
-Once a pane holds TOML, the Profile or Preset list shows it as `custom` and selects it. bbcodex reads the TOML with its own loader, so the pane shows the error that bbcodex raises for a file. Clear the pane to take `custom` off the list.
+Once a pane holds TOML, the Profile or Preset list shows it as `custom` and selects it. bbcodex reads the TOML with its own loader, so the pane shows the error that bbcodex raises for a file. The pane also says when bbcodex 0.3.0 reads the TOML in another way than 0.2.0: for variants, for a tag name with an underscore, and for a `gazelle` or `xenforo` tag that it merged into another. Clear the pane to take `custom` off the list.
 
 The library and the command-line tool load a profile file from a directory of yours, but they load preset files only from the package. To use a custom preset outside the playground, build it as a [`PresetDef` in Python](https://bbcodex.md/guide/presets/#presets-in-python).
 
 ## Share a conversion
 
 Choose **Copy link** to copy a share URL. The URL stores a snapshot of the full BBCode, the options and the custom TOML that they use in its fragment, after the `#`. It can compress long inputs, and opening a share link restores its input, options and custom TOML. Edits stay in the current tab until you share them, and opening an older link still restores the version it carried.
+
+The link also names the bbcodex version that made it, but the page always converts with the version that it runs. When a link comes from another version, or names none, the page says so and lists what may convert differently. When the link's custom profile has an error, the page keeps the link's options until you correct the profile.
 
 The playground accepts up to 1,000,000 bytes of BBCode and custom TOML together, and a two-million-character fragment. When a share link would exceed either limit, the playground asks you to shorten the draft. For a public bug report, use a minimal example with any private details removed.
 
@@ -89,13 +91,13 @@ The Tests workflow runs both on every pull request.
 
 `site/worker.js` pins both at its top:
 
-- `BBCODEX_WHEEL` holds the bbcodex version, the address of its wheel on PyPI and the wheel's SHA-256 hash. Change all three together.
+- `BBCODEX_WHEEL` holds the bbcodex version, the address of its wheel on PyPI and the wheel's SHA-256 hash. Change all three together, and say in `CHANGES`, below it, what converts differently from the version before. The page shows that text for a link from another version.
 - `PYODIDE_VERSION` is the Pyodide version, and `PYODIDE_MJS_INTEGRITY` is the hash of its `pyodide.mjs`. Change both together.
 
-PyPI lists the address and hash of each file of a release. This command prints them for bbcodex 0.2.0:
+PyPI lists the address and hash of each file of a release. This command prints them for bbcodex 0.3.0:
 
 ```bash
-curl -s https://pypi.org/pypi/bbcodex/0.2.0/json | python3 -c 'import json, sys; [print(f["url"], f["digests"]["sha256"]) for f in json.load(sys.stdin)["urls"] if f["packagetype"] == "bdist_wheel"]'
+curl -s https://pypi.org/pypi/bbcodex/0.3.0/json | python3 -c 'import json, sys; [print(f["url"], f["digests"]["sha256"]) for f in json.load(sys.stdin)["urls"] if f["packagetype"] == "bdist_wheel"]'
 ```
 
 This command prints the hash of `pyodide.mjs` for Pyodide 314.0.8:

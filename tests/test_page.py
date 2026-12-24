@@ -1,10 +1,16 @@
 """Test the page in Chromium, with the real bbcodex in Pyodide."""
 
+import base64
 import functools
 import http.server
+import re
 import threading
+import zlib
+from collections.abc import Callable
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import parse_qs
+from urllib.parse import urlencode
 
 import pytest
 from playwright.sync_api import BrowserContext
@@ -16,6 +22,17 @@ SITE = Path(__file__).parent.parent / "site"
 LOAD_MS = 90_000
 PROFILE = 'layers = ["common"]\n\n[tags.strike]\nrole = "strikethrough"\n'
 PRESET = 'layers = ["gfm"]\n\n[roles.spoiler]\ntemplate = "||{content}||"\n'
+OLD_LINK = (
+    "profile=xenforo&preset=reddit&unknown=strip&stored=0&entities=0&escape=1&text=%5"
+    "Bheading%3D2%5DTitle%5B%2Fheading%5D+then+%5Bspoiler%5Dx%5B%2Fspoiler%5D+%5Bfoo%5Dy%5B%2Ffoo%5D"
+)
+OLD_CUSTOM_LINK = (
+    "profile=custom&preset=custom&unknown=strip&stored=0&entities=1&escape=1&z=i85ITUzJycxLtTWM"
+    "9c9LjdaH8WO5ootLijKzU2Pzc1Ki9aFshejigvzMnNSi2IpofRiTqyS1okRhlBg0BAA&profile_z=JclRCoAgEEXR"
+    "_1mFzAKCFuBKRETyodKQMCpUq4_w854r8YF2Y43jHF-IgD3hPmQmhBHzWgUxSb0QdvZE7vetD60nPGkTGGt49SjaZi"
+    "5MHw&preset_z=y0msTC0qVrBViFZKT8tViuXiii7Kz0kt1isuyM_MSS2K5SpJzS3ISSxJVbBVUKqpqU7OzytJzSupralR4gIA"
+)
+BROKEN = 'layers = ["common"]\n[tags.B]\ntemplate = "{content}"\n'
 SLOW = '[tags.slow]\npattern = \'\\[slow\\](?:a|aa)+$\'\nreplace = "x"\n'
 
 
@@ -67,6 +84,12 @@ def _write(page: Page, kind: str, toml: str) -> None:
     page.fill(f"#custom-{kind}", toml)
 
 
+def _open_old_link(page: Page, url: str, **params: str) -> None:
+    """Open a link as the page wrote it with bbcodex 0.2.0, without a version."""
+    defaults = {"profile": "custom", "stored": "0", "entities": "0", "escape": "1"}
+    page.goto(f"{url}#{urlencode(defaults | params)}")
+
+
 def _options(page: Page, select: str) -> list[str]:
     return page.locator(f"{select} option").evaluate_all("all => all.map((o) => o.value)")
 
@@ -75,6 +98,234 @@ def _copied_link(page: Page) -> str:
     page.click("#copy-link")
     expect(page.locator("#link-status")).to_contain_text("characters long")
     return page.evaluate("navigator.clipboard.readText()")
+
+
+def test_each_preset_converts(page: Page) -> None:
+    expect(page.locator("#runs")).to_contain_text("bbcodex 0.3.0")
+    assert _options(page, "#preset") == ["", "commonmark", "github", "reddit", "obsidian"]
+    page.select_option("#profile", "xenforo")
+    page.fill("#input", "[heading=2]T[/heading][b]x[/b] [spoiler]y[/spoiler]")
+    details = "<details><summary>Spoiler</summary>y</details>"
+    for preset, spoiler in {
+        "": details,
+        "commonmark": details,
+        "github": details,
+        "reddit": ">!y!<",
+        "obsidian": details,
+    }.items():
+        page.select_option("#preset", preset)
+        expect(page.locator("#markdown")).to_have_value(f"## T\n\n**x** {spoiler}")
+
+
+def test_link_from_bbcodex_0_2_0_opens_and_says_what_changed(page: Page, url: str) -> None:
+    page.goto(f"{url}#{OLD_LINK}")
+    expect(page.locator("#markdown")).to_have_value("## Title\n\nthen >!x!< y")
+    expect(page.locator("#profile")).to_have_value("xenforo")
+    expect(page.locator("#preset")).to_have_value("reddit")
+    expect(page.locator("#unknown-tags")).to_have_value("strip")
+    hint = page.locator("#option-hint")
+    expect(hint).to_contain_text("is from another bbcodex version. The page runs 0.3.0")
+    expect(hint).to_contain_text("Headings")
+
+
+def test_custom_link_from_bbcodex_0_2_0_names_the_merged_tag(page: Page, url: str) -> None:
+    page.goto(f"{url}#{OLD_CUSTOM_LINK}")
+    expect(page.locator("#profile")).to_have_value("custom")
+    expect(page.locator("#preset")).to_have_value("custom")
+    expect(page.locator("#html-entities")).to_be_checked()
+    expect(page.locator("#markdown")).to_have_value(re.compile(r"^# One\n\n~~old~~ \|\|x\|\|"))
+    hint = page.locator("#option-hint")
+    expect(hint).to_contain_text("merged 'headline_1' of 'gazelle' into 'headline'")
+    for width, height in [(1280, 800), (390, 844)]:
+        page.set_viewport_size({"width": width, "height": height})
+        expect(hint).to_be_in_viewport(ratio=1)
+
+
+@pytest.mark.parametrize(
+    ("key", "box", "advice"),
+    [("A", "[box=a]", ""), ("'\"show\"'", '[box="show"]', "write [tags.box.variants.show]")],
+)
+def test_variant_that_matches_more_is_noted_in_the_link_and_the_pane(
+    page: Page, url: str, key: str, box: str, advice: str
+) -> None:
+    kept, hidden = ("{content}", "") if key == "A" else ("", "{content}")
+    toml = (
+        f'layers = ["common"]\n[tags.box]\ntemplate = "{kept}"\n'
+        f'[tags.box.variants.{key}]\ntemplate = "{hidden}"\n'
+    )
+    _open_old_link(page, url, profile_toml=toml, text=f"List: {box}Bring water.[/box] Done.")
+    expect(page.locator("#markdown")).to_have_value("List:  Done.")
+    for notes in (page.locator("#option-hint"), page.locator("#custom-profile-changes")):
+        expect(notes).to_contain_text("whatever its case and quotes")
+        expect(notes).to_contain_text("variants of 'box' can apply to more tags")
+        expect(notes).to_contain_text("a different template can hide text")
+        expect(notes).to_contain_text(advice)
+    page.click("#custom-profile-toggle")
+    expect(page.locator("#custom-profile-changes")).to_be_visible()
+
+
+def test_preset_variants_are_noted_and_other_presets_are_not(page: Page, url: str) -> None:
+    toml = PRESET + "[roles.spoiler.variants.A]\ntemplate = ''\n"
+    text = "[spoiler=a]x[/spoiler]"
+    _open_old_link(page, url, profile="common", preset="custom", preset_toml=toml, text=text)
+    expect(page.locator("#option-hint")).to_contain_text("variants of 'spoiler'")
+    page.click("#custom-preset-toggle")
+    expect(page.locator("#custom-preset-changes")).to_contain_text("variants of 'spoiler'")
+    page.fill("#custom-preset", PRESET)
+    expect(page.locator("#custom-preset-changes")).to_be_hidden()
+
+
+def test_repaired_profile_keeps_the_options_of_the_link(page: Page, url: str) -> None:
+    toml = 'layers = ["phpbb"]\n[tags.font-size]\ntemplate = "{content}"\n'
+    text = "[b:1abcd2ef]Saved[/b:1abcd2ef] &amp; valid"
+    _open_old_link(page, url, stored="1", profile_toml=toml, text=text)
+    expect(page.locator("#error")).to_contain_text("font-size")
+    assert "stored=1" in _copied_link(page)
+
+    _write(page, "profile", toml.replace("font-size", "font_size"))
+    expect(page.locator("#markdown")).to_have_value("**Saved** & valid")
+    expect(page.locator("#stored")).to_be_checked()
+    expect(page.locator("#stored")).to_be_enabled()
+    assert "stored=1" in _copied_link(page)
+
+
+def test_repaired_profile_without_a_stored_form_turns_it_off(page: Page, url: str) -> None:
+    toml = "layers = ['common']\n[tags.B]\ntemplate = 'x'"
+    _open_old_link(page, url, stored="1", profile_toml=toml, text="[b]x[/b]")
+    expect(page.locator("#stored")).to_be_checked()
+    _write(page, "profile", "layers = ['common']")
+    expect(page.locator("#markdown")).to_have_value("**x**")
+    expect(page.locator("#stored")).not_to_be_checked()
+    expect(page.locator("#html-entities")).to_be_enabled()
+
+
+def test_broken_profile_keeps_the_entities_and_the_preset_of_the_link(
+    page: Page, url: str
+) -> None:
+    toml = (
+        "layers = ['common']\nmarkdown_preset = 'custom'\nhtml_entities = true\n"
+        "[tags.B]\ntemplate = 'x'"
+    )
+    text = "[spoiler]&copy;[/spoiler]"
+    _open_old_link(page, url, profile_toml=toml, preset_toml=PRESET, text=text)
+    expect(page.locator("#error")).to_contain_text("can't be written as [B]")
+    link = _copied_link(page)
+    assert "entities=0" in link
+    assert "preset_toml=" in link or "preset_z=" in link
+
+    _write(page, "profile", toml.replace("[tags.B]", "[tags.b]"))
+    expect(page.locator("#markdown")).to_have_value("||&amp;copy;||")
+    expect(page.locator("#html-entities")).not_to_be_checked()
+
+
+def _shared_toml(page: Page) -> dict[str, str]:
+    """Copy a link, and return the custom TOML in it, decompressed."""
+    fields = parse_qs(_copied_link(page).partition("#")[2])
+    shared = {}
+    for kind in ("profile", "preset"):
+        if f"{kind}_toml" in fields:
+            shared[kind] = fields[f"{kind}_toml"][0]
+        elif f"{kind}_z" in fields:
+            packed = fields[f"{kind}_z"][0]
+            data = base64.urlsafe_b64decode(packed + "=" * (-len(packed) % 4))
+            shared[kind] = zlib.decompress(data, wbits=-15).decode()
+    return shared
+
+
+def test_broken_profile_does_not_share_a_preset_draft(page: Page) -> None:
+    _write(page, "preset", "# Draft for another post\n" + PRESET)
+    page.select_option("#preset", "")
+    page.click("#custom-preset-close")
+    _write(page, "profile", BROKEN)
+    expect(page.locator("#custom-profile-error")).to_be_visible()
+    assert _shared_toml(page) == {"profile": BROKEN}
+
+    page.select_option("#preset", "github")
+    page.select_option("#preset", "")
+    assert _shared_toml(page) == {"profile": BROKEN}
+
+
+def test_broken_profile_shares_the_preset_that_the_visitor_selected(page: Page) -> None:
+    _write(page, "preset", PRESET)
+    _write(page, "profile", BROKEN)
+    expect(page.locator("#custom-profile-error")).to_be_visible()
+    assert _shared_toml(page) == {"profile": BROKEN, "preset": PRESET}
+
+
+def _choose_another_preset(page: Page) -> None:
+    page.select_option("#preset", "github")
+    page.select_option("#preset", "")
+
+
+def _choose_another_profile(page: Page) -> None:
+    page.select_option("#profile", "phpbb")
+    page.select_option("#profile", "custom")
+
+
+def _edit_the_preset(page: Page) -> None:
+    _write(page, "preset", PRESET + "[roles.spoiler.variants.A]\ntemplate = 'x'\n")
+    expect(page.locator("#custom-preset-changes")).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    "change", [_choose_another_preset, _choose_another_profile, _edit_the_preset]
+)
+def test_broken_link_shares_its_own_preset_until_the_visitor_changes_it(
+    page: Page, url: str, change: Callable[[Page], None]
+) -> None:
+    broken = "markdown_preset = 'custom'\n" + BROKEN
+    _open_old_link(page, url, profile_toml=broken, preset_toml=PRESET, text="x")
+    expect(page.locator("#error")).to_be_visible()
+    assert _shared_toml(page) == {"profile": broken, "preset": PRESET}
+
+    change(page)
+    assert _shared_toml(page) == {"profile": broken}
+
+
+def test_profile_draft_that_is_not_selected_is_not_shared(page: Page) -> None:
+    _write(page, "profile", BROKEN)
+    _write(page, "preset", PRESET)
+    expect(page.locator("#custom-profile-error")).to_have_text(re.compile("can't be written"))
+    page.select_option("#profile", "common")
+    assert _shared_toml(page) == {"preset": PRESET}
+
+
+def test_link_from_this_version_shows_no_notice(page: Page, context: BrowserContext) -> None:
+    page.fill("#input", "[b]x[/b]")
+    link = _copied_link(page)
+    assert "bbcodex=0.3.0" in link
+
+    visitor = context.new_page()
+    _open(visitor, link)
+    expect(visitor.locator("#markdown")).to_have_value("**x**")
+    expect(visitor.locator("#option-hint")).to_be_empty()
+    visitor.close()
+
+
+def test_profile_pane_names_the_tags_that_0_3_0_merged(page: Page) -> None:
+    notes = page.locator("#custom-profile-changes")
+    for toml, note in {
+        'layers = ["gazelle"]\nexclude_tags = ["img_attr"]': "merged 'img_attr' of 'gazelle' into 'img'",
+        'layers = ["xenforo"]\n[tags.heading_1]\ntemplate = "x"': "merged 'heading_1' of 'xenforo'",
+        '[tags.foo_bar]\ntemplate = ""': "so 'foo_bar' now applies. A template without {content}",
+        'layers = ["gazelle"]\nexclude_tags = ["headline_2"]': "reads [headline=1] to [headline=4]",
+        'layers = ["xenforo"]\nexclude_tags = ["media"]': "'media' tag of 'xenforo' also reads",
+        'layers = ["gazelle"]\n[tags.img]\ntemplate = "x"': "'img' tag of 'gazelle' also reads",
+        "layers = ['gazelle']\n[tags.headline]\npattern = 'x'\nreplace = 'y'": "[headline=4]",
+    }.items():
+        _write(page, "profile", toml)
+        expect(notes).to_contain_text(note)
+    for toml in (
+        PROFILE,
+        'layers = ["common"]\nexclude_tags = ["img"]',
+        "layers = [\"gazelle\"]\n[tags.headline_1]\npattern = 'x'\nreplace = 'y'",
+        "layers = ['gazelle']\n[tags.headline_1]\ntemplate = 'x'\nopen = '%%'\nclose = '%%'",
+        "layers = [",
+    ):
+        _write(page, "profile", 'layers = ["gazelle"]\nexclude_tags = ["headline"]')
+        expect(notes).to_be_visible()
+        _write(page, "profile", toml)
+        expect(notes).to_be_hidden()
 
 
 def test_custom_profile_converts_and_leaves_the_list_when_cleared(page: Page) -> None:
